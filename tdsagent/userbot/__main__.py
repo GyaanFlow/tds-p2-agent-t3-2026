@@ -28,12 +28,13 @@ def main() -> int:
         try:
             asyncio.run(gateway.run(cfg, db, agent))
             return 0
-        except gateway.NotLoggedIn:
+        except gateway.NotLoggedIn as e:
             if waited % 600 == 0:
+                why = f" ({e})" if str(e) else ""
                 logging.getLogger("tg-user").warning(
-                    "Telegram session is not logged in yet. Fix: on your PC run `python -m tdsagent.userbot login --string` "
-                    "and put the result in the variable TG_SESSION_STRING, or `railway ssh` then "
-                    "`/app/docker/entrypoint.sh login`. Checking again every 60 s.")
+                    "Telegram session is not logged in%s. Fix: on your PC run `python -m tdsagent.userbot login --string` "
+                    "and put the result in the variable TG_SESSION_STRING (replace the old value), or `railway ssh` then "
+                    "`/app/docker/entrypoint.sh login`. Checking again every 60 s.", why)
             time.sleep(60)
             waited += 60
 

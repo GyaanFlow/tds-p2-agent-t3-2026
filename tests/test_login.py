@@ -1,5 +1,6 @@
 """Login robustness (fake Telegram client, nothing real is contacted): a console that drops mid-login leaves no
 half-made session; PC login produces a session string; a not-logged-in session waits instead of crash-looping."""
+from tests.test_all import run
 import io
 import os
 import sys
@@ -84,3 +85,30 @@ def test_not_logged_in_waits_instead_of_crashing(monkeypatch):
     monkeypatch.setattr(m.Settings, "from_env", classmethod(lambda cls: types.SimpleNamespace(tg_api_id=1, tg_api_hash="h")))
     monkeypatch.setattr(sys, "argv", ["x", "run"])
     assert m.main() == 0 and calls["run"] == 3                       # retried until the login appeared
+
+
+def test_broken_session_string_is_a_clear_not_logged_in(tmp_path):
+    c = cfg(tmp_path)
+    c.tg_session_string = "1abc"                                  # only part of the string was pasted
+    try:
+        gateway.TelethonGateway(c)
+        raise AssertionError("expected NotLoggedIn")
+    except gateway.NotLoggedIn as e:
+        assert "not a valid session string" in str(e)
+
+
+def test_refused_login_is_not_logged_in(tmp_path, monkeypatch):
+    from telethon import errors
+    gw = gateway.TelethonGateway(cfg(tmp_path))
+
+    class Client:
+        async def connect(self):
+            raise errors.AuthKeyDuplicatedError(request=None)
+        async def disconnect(self):
+            pass
+    gw.client = Client()
+    try:
+        run(gw.start())
+        raise AssertionError("expected NotLoggedIn")
+    except gateway.NotLoggedIn as e:
+        assert "two copies" in str(e) and "Make a new one" in str(e)

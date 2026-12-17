@@ -45,7 +45,10 @@ class TelethonGateway:
         session = cfg.tg_session
         if getattr(cfg, "tg_session_string", ""):          # TG_SESSION_STRING (made on your PC) beats the file
             from telethon.sessions import StringSession
-            session = StringSession(cfg.tg_session_string)
+            try:
+                session = StringSession(cfg.tg_session_string.strip().strip('"\''))
+            except ValueError:
+                raise NotLoggedIn("TG_SESSION_STRING is not a valid session string (only part of it was pasted?)")
         self.client = TelegramClient(session, cfg.tg_api_id, cfg.tg_api_hash,
                                      connection_retries=-1, retry_delay=5, flood_sleep_threshold=120)
         self.bot = None
@@ -53,10 +56,20 @@ class TelethonGateway:
         self._last_games = 0.0
 
     async def start(self):
-        await self.client.connect()
-        if not await self.client.is_user_authorized():
+        from telethon import errors
+        refused = (errors.AuthKeyDuplicatedError, errors.AuthKeyUnregisteredError, errors.SessionRevokedError,
+                   errors.SessionExpiredError, errors.UserDeactivatedError)
+        try:
+            await self.client.connect()
+            ok = await self.client.is_user_authorized()
+        except refused as e:                                # Telegram ended this login: waiting will not fix it
             await self.client.disconnect()
-            raise NotLoggedIn()
+            raise NotLoggedIn(f"Telegram refused this login ({type(e).__name__}): it was ended in Devices or used by "
+                              f"two copies at once. Make a new one.")
+        if not ok:
+            await self.client.disconnect()
+            raise NotLoggedIn("this login is no longer valid (ended in Telegram -> Devices?). Make a new one."
+                              if getattr(self.cfg, "tg_session_string", "") else "")
         self.bot = await self.client.get_entity(self.cfg.bot_username)
         self.status = "me" if self.cfg.status_chat == "me" else await self.client.get_entity(
             int(self.cfg.status_chat) if self.cfg.status_chat.lstrip("-").isdigit() else self.cfg.status_chat)
@@ -209,8 +222,8 @@ class TelethonGateway:
 
 async def run(cfg, db, agent) -> None:
     lock = _lock(cfg.tg_session + ".lock")
-    gw = TelethonGateway(cfg)
     try:
+        gw = TelethonGateway(cfg)
         await gw.start()
     except BaseException:
         lock.close()

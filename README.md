@@ -13,6 +13,20 @@ Design basis and sources: [RESEARCH.md](RESEARCH.md).
 
 Fork -> set 3 secrets -> deploy: that is the whole self-host story (see "Deploy").
 
+## 🚀 Deploy the P2 agent in 30 minutes: [DEPLOY.md](DEPLOY.md)
+Step by step, written for beginners, with a fix for every problem we hit. In short:
+1. Fork this repo, install Python, then `pip install -r requirements.txt -r requirements-userbot.txt`.
+2. Put `TG_API_ID`, `TG_API_HASH` and one AI key in `.env` (**AIPipe is free for IITM**:
+   https://aipipe.org/login). Run `python scripts/check_env.py` until it says `ALL OK`.
+3. **Log in once on your PC:** `python -m tdsagent.userbot login --string`. The session string goes to your
+   clipboard (never printed).
+4. On Railway: deploy your fork, then add the variable **`TG_SESSION_STRING`** (Ctrl+V), plus `APP_ROLE=userbot` and
+   your keys. Add a volume at `/data`.
+5. Saved Messages shows **🟢 online**. Send `!selftest` and wait for **🧪✅ Live test PASSED**.
+
+The session string lives in Railway Variables, so **redeploys never log you out**, and you never have to type a
+Telegram code into a server console.
+
 Licensed under the [MIT license](LICENSE).
 
 ## P2 userbot: the agent that works while you sleep (self-host, your own account)
@@ -22,10 +36,12 @@ files or sign-in codes, so this project will not host anyone else's login.
 
 ```powershell
 pip install -r requirements.txt -r requirements-userbot.txt
-# fill TG_API_ID / TG_API_HASH / LLM key (and optionally GITHUB_TOKEN) in .env, then load it into your shell
-python -m tdsagent.userbot login     # YOU type the phone + code in your own terminal; nothing is logged
-python -m tdsagent.userbot run       # then deploy the same command on a VM/container so it runs 24/7
+# fill TG_API_ID / TG_API_HASH / LLM key (and optionally GITHUB_TOKEN) in .env (read from this folder automatically)
+python -m tdsagent.userbot login --string   # RECOMMENDED: session string to clipboard -> Railway variable TG_SESSION_STRING
+python -m tdsagent.userbot login            # or: a session FILE (for your own VM with a persistent disk)
+python -m tdsagent.userbot run              # runs the agent here (only if it is not running on a server too)
 ```
+Full server walkthrough: [DEPLOY.md](DEPLOY.md).
 - Exact solvers: git-blob hash tasks ("Agent, are you awake?" and `/test_agent`) are computed with the same SHA-1 as `git hash-object` (verified against real git in the tests), no LLM involved.
 - Replies are `/answer <slug> VALUE` as a reply to the task message, or `/test_agent HASH`. One submission per question, ever (answer changes are limited).
 - Menus/results/reminders never trigger a reply. `/games` is checked every 30 min; only unattempted questions are opened.
@@ -156,6 +172,7 @@ Without `WEBHOOK_URL` it long-polls Telegram, so no public URL is needed.
 | **GCE e2-micro VM** (or any VPS) | polling | Simplest and most robust. `docker run -d --restart=always -v agent-data:/data --env-file .env <image>`. SQLite lives on the volume. |
 | **GCP Cloud Run** | webhook | Set `WEBHOOK_URL=https://<service>.run.app`, `WEBHOOK_SECRET`, `--min-instances=1 --max-instances=1 --cpu-boost`, `--no-cpu-throttling`, and mount a Cloud Storage/Filestore volume at `/data`, otherwise the user database resets on redeploy. Single instance only (SQLite). |
 | Render / Railway / Fly / HF Spaces (Docker) | either | Set env vars, attach a persistent disk at `/data`. HF Spaces uses port 7860: set `PORT=7860`. |
+| **Railway, P2 userbot** | `APP_ROLE=userbot` | Follow [DEPLOY.md](DEPLOY.md): `TG_SESSION_STRING` in Variables + volume at `/data`. |
 
 Bot setup: create the bot with @BotFather, get your id from @userinfobot, put it in `ADMIN_IDS`.
 
