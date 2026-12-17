@@ -55,6 +55,7 @@ class LLMChain:
         self.breakers = {s.name: CircuitBreaker() for s in self.specs}
         self.limiters = {s.name: AIMDLimiter() for s in self.specs}
         self._claude: Optional[ClaudeAdapter] = None
+        self.rejected: dict[str, tuple[float, str]] = {}   # name -> (until, reason): 401/403 keys are skipped a while
 
     @property
     def available(self) -> bool:
@@ -68,12 +69,24 @@ class LLMChain:
         """cheap: cheap models first, strong ones only as fallback. strong: the reverse.
         LLM_ROUTING=order keeps the configured order regardless of tier."""
         if os.getenv("LLM_ROUTING", "cheap_first") == "order":
-            return list(self.specs)
+            return self._skip_rejected(list(self.specs))
         first = [s for s in self.specs if s.tier == tier]
-        return first + [s for s in self.specs if s.tier != tier]
+        out = first + [s for s in self.specs if s.tier != tier]
+        return self._skip_rejected(out)
+
+    REJECT_COOLDOWN = 1800.0
+
+    def _skip_rejected(self, specs: list[ProviderSpec]) -> list[ProviderSpec]:
+        """A key the provider refused (401/403: wrong, expired, out of budget) is tried again only after 30 min,
+        so every task does not waste a call on it first. If every key is refused, try them all anyway."""
+        now = time.time()
+        good = [s for s in specs if self.rejected.get(s.name, (0, ""))[0] <= now]
+        return good + [s for s in specs if s not in good] if good else specs
 
     def health(self) -> dict:
-        return {s.name: {"state": self.breakers[s.name].state, "limit": round(self.limiters[s.name].limit, 1)}
+        now = time.time()
+        return {s.name: {"state": ("key refused: " + self.rejected[s.name][1]) if self.rejected.get(s.name, (0, ""))[0] > now
+                         else self.breakers[s.name].state, "limit": round(self.limiters[s.name].limit, 1)}
                 for s in self.specs}
 
     async def _send(self, spec: ProviderSpec, messages: list[dict], max_tokens: int,
@@ -124,7 +137,9 @@ class LLMChain:
                     continue
                 if status in (401, 403):                  # caller fault: do NOT trip the shared breaker
                     br._probing = False
-                    raise LLMError(f"{spec.name}: auth {status}", status)
+                    why = " ".join((detail or "").split())[:100]
+                    self.rejected[spec.name] = (time.time() + self.REJECT_COOLDOWN, f"{status} {why}".strip())
+                    raise LLMError(f"{spec.name}: auth {status}{(' ' + why) if why else ''}", status)
                 if status == 429:                         # caller quota: back off, no breaker
                     br._probing = False
                     last = LLMError(f"{spec.name}: rate limited", 429)
@@ -146,6 +161,7 @@ class LLMChain:
                 if not text.strip():
                     raise LLMError(f"{spec.name}: empty reply")
                 lim.ok(); br.success()
+                self.rejected.pop(spec.name, None)
                 return text
             except LLMError as e:
                 if e.status in (401, 403) or (400 <= e.status < 500 and e.status != 429):

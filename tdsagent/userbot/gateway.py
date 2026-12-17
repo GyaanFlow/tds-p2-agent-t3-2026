@@ -224,6 +224,12 @@ async def run(cfg, db, agent) -> None:
     await gw.notify(web_note)
     await gw.notify("🟢 TDS P2 agent online. Commands: !help !status !stop !resume !list !send <key> !skip <key> !selftest\n"
                     "Before you sleep: send !selftest here (or /test_agent to the bot) and wait for 🧪✅ Live test PASSED.")
+    try:
+        ai = await engine.aipipe_line()
+        if ai:
+            await gw.notify(ai)
+    except Exception:
+        log.warning("AIPipe usage check failed", exc_info=False)
     task = asyncio.create_task(gw.discovery_loop(engine))
     stask = asyncio.create_task(gw.sweep_loop(engine))
     try:

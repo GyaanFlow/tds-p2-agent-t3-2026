@@ -48,6 +48,21 @@ def check_formats():
     say(os.getenv("APP_ROLE", "") == "userbot", "APP_ROLE", "userbot" if os.getenv("APP_ROLE") == "userbot" else "should be userbot")
 
 
+async def check_aipipe():
+    tok = os.getenv("AIPIPE_TOKEN", "").strip()
+    if not tok:
+        return say(None, "AIPIPE_TOKEN", "not set (optional; free for IITM students at https://aipipe.org/login)")
+    from tdsagent.llm import aipipe
+    bad = aipipe.token_shape(tok)
+    if bad:
+        return say(False, "AIPIPE_TOKEN", bad)
+    exp = aipipe.expiry_note(tok)
+    if exp:
+        say("EXPIRED" not in exp, "AIPIPE_TOKEN expiry", exp)
+    u = await aipipe.usage(tok)
+    say(u.get("ok") and (u.get("left") is None or u["left"] > 0.005), "AIPIPE_TOKEN budget", aipipe.describe(u))
+
+
 async def check_llms(cfg):
     if not cfg.providers:
         return say(False, "AI providers", "no key set (OPENAI_API_KEY / ANTHROPIC_API_KEY / AIPIPE_TOKEN)")
@@ -90,6 +105,7 @@ async def main():
         return 2
     cfg = Settings.from_env()
     check_formats()
+    await check_aipipe()
     await check_llms(cfg)
     await check_github(cfg.github_token)
     print("\nTelegram login is NOT tested here on purpose: Railway already runs your agent; a second copy would clash.")

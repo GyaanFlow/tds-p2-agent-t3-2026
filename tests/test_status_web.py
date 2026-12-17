@@ -51,6 +51,9 @@ def test_browser_login_cookie_and_csrf(tmp_path):
     c, eng, gw, db = client(tmp_path)
     same = {"Origin": f"https://{HOST}"}
     assert c.post("/login", data={"token": TOKEN}, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert c.post("/login", data={"token": TOKEN}, headers={"Origin": "null"}).status_code == 403
+    # regression: "no-referrer" made real browsers send Origin: null on our own forms -> every sign-in was a 403
+    assert c.get("/").headers["referrer-policy"] == "same-origin"
     r = c.post("/login", data={"token": TOKEN}, headers=same, follow_redirects=False)
     assert r.status_code == 303 and TOKEN not in r.headers.get("set-cookie", "")
     assert "httponly" in r.headers["set-cookie"].lower() and "samesite=strict" in r.headers["set-cookie"].lower()

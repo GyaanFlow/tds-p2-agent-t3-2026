@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import logging
 import re
 import time
@@ -115,6 +116,31 @@ class P2Engine:
                                            "messages are not reaching it).")
         await self._daily_selftest()
         await self._relay_reminders()
+        await self._aipipe_watch()
+
+    async def aipipe_line(self) -> str:
+        tok = os.getenv("AIPIPE_TOKEN", "").strip()
+        if not tok:
+            return ""
+        from ..llm import aipipe
+        bad = aipipe.token_shape(tok)
+        if bad:
+            return f"AIPipe: ❌ {bad}"
+        line = aipipe.describe(await aipipe.usage(tok))
+        exp = aipipe.expiry_note(tok, self.now())
+        return f"{line}\n{exp}" if exp else line
+
+    async def _aipipe_watch(self) -> None:
+        """Every 6 h: warn (at most twice a day) when the AIPipe budget is nearly used up or the token is refused,
+        so a student relying on the free budget knows before a task fails at night."""
+        if not os.getenv("AIPIPE_TOKEN") or self.now() - getattr(self, "_aipipe_checked", 0) < 6 * 3600:
+            return
+        self._aipipe_checked = self.now()
+        line = await self.aipipe_line()
+        if ("❌" in line or "⚠️" in line or "EXPIRED" in line or "expires in" in line) and \
+                self.now() - await self.db.get_flag("aipipe_warned") > 12 * 3600:
+            await self.db.set_flag("aipipe_warned", int(self.now()))
+            await self.say(line)
 
     async def _daily_selftest(self) -> None:
         m = re.fullmatch(r"(\d{1,2}):(\d{2})", self.cfg.selftest_daily or "")
@@ -568,8 +594,10 @@ class P2Engine:
             paused = "PAUSED" if await self.db.get_flag("paused") else "running"
             last = ((await self.db.p2_get("meta:selftest")) or {}).get("title") or "never (send !selftest)"
             daily = f", daily at {self.cfg.selftest_daily} IST" if self.cfg.selftest_daily else ""
+            ai = await self.aipipe_line()
             return await self.say(f"Status: {paused}. Submitted: {sub}. Awaiting you: {aw}. Team groups: {len(self.teams)}. "
-                                  f"Last live test: {last}{daily}. Providers: {self.agent.llm.health()}")
+                                  f"Last live test: {last}{daily}. Providers: {self.agent.llm.health()}"
+                                  + (f"\n{ai}" if ai else ""))
         if cmd == "!teams":
             return await self.say("\n".join(f"{cid}: {t}" for cid, t in self.teams.items())
                                   or "No team group bound. Type !bindteam inside your P2 team group.")

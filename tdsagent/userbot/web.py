@@ -35,7 +35,7 @@ log = logging.getLogger("p2.web")
 COOKIE = "p2s"
 MIN_TOKEN = 24
 _HEADERS = {
-    "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",   # no-referrer makes browsers send Origin: null on POST
     "Cache-Control": "no-store", "Permissions-Policy": "interest-cohort=()",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
                                "frame-ancestors 'none'; base-uri 'none'",

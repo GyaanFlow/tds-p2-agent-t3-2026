@@ -40,7 +40,7 @@ def test_gpt_claude_aipipe_with_cheap_and_strong_tiers(env):
     env.setenv("OPENAI_API_KEY", "sk-proj-a,sk-proj-b")         # two keys = rotation pool
     env.setenv("ANTHROPIC_API_KEY", "sk-ant-x")
     specs = {s.name: s for s in build_providers()}
-    assert set(specs) == {"aipipe", "aipipe-or", "openai", "openai#2", "openai-strong", "openai-strong#2",
+    assert set(specs) == {"aipipe", "aipipe-strong", "aipipe-or", "openai", "openai#2", "openai-strong", "openai-strong#2",
                           "claude", "claude-strong"}
     assert specs["aipipe-or"].base_url == "https://aipipe.org/openrouter/v1"
     assert specs["claude"].kind == specs["claude-strong"].kind == "anthropic"

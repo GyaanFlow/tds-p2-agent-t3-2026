@@ -232,7 +232,8 @@ def build_providers() -> list[ProviderSpec]:
     if os.getenv("AIPIPE_TOKEN"):
         tok = os.environ["AIPIPE_TOKEN"]
         _pair(specs, "aipipe", os.getenv("AIPIPE_BASE", "https://aipipe.org/openai/v1"), tok,
-              os.getenv("AIPIPE_MODEL", "gpt-4.1-mini"), os.getenv("AIPIPE_STRONG_MODEL", ""))
+              os.getenv("AIPIPE_MODEL", "gpt-4.1-nano"), os.getenv("AIPIPE_STRONG_MODEL", "gpt-4.1-mini"))
+        # free budget is ~$0.10/week: nano answers (~30 tasks/week), mini is asked only when nano is unsure
         # AIPipe's OpenRouter route reaches Claude and other non-OpenAI models with the same token
         _pair(specs, "aipipe-or", os.getenv("AIPIPE_OPENROUTER_BASE", "https://aipipe.org/openrouter/v1"), tok,
               os.getenv("AIPIPE_OPENROUTER_MODEL", ""), os.getenv("AIPIPE_OPENROUTER_STRONG_MODEL", ""))

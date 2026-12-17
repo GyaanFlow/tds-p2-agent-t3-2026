@@ -82,6 +82,18 @@ Set any of `AIPIPE_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_AP
 - **Students' own keys**: `/token` accepts an AIPipe token, an OpenAI key (`sk-...`) or a Claude key (`sk-ant-...`); it is tried first.
 - Model names are plain settings (`OPENAI_MODEL`, `ANTHROPIC_STRONG_MODEL`, ...): change them when providers release new models.
 
+
+### Students without a paid key: AIPipe (free)
+1. Open https://aipipe.org/login, sign in with your IITM Google account, copy the token. It starts with `eyJ` and has
+   two dots; anything else is not an AIPipe token.
+2. Put it in `AIPIPE_TOKEN` (Railway Variables or `.env`). Nothing else is needed.
+3. `python scripts/check_env.py` checks the token, its expiry and your remaining budget without spending any of it.
+
+The free budget is about **$0.10 per 7 days**, so the agent answers with `gpt-4.1-nano` (about 30 tasks a week) and
+asks `gpt-4.1-mini` only when nano is unsure. Exact tasks (Git hashes, Agent Relay) use no AI at all. Saved Messages
+shows the budget at startup and in `!status`, and warns when 80% is used or the token is refused/expiring. A refused
+token is skipped for 30 minutes instead of slowing every task. Override with `AIPIPE_MODEL` / `AIPIPE_STRONG_MODEL`.
+
 ## Extra tools the agent can use
 - **Vision**: `LOOK: image.png` shows an image to a vision-capable model (providers without image support are skipped).
 - **GitHub** (`GITHUB_TOKEN`, minimal-scope test token; works in the Telegram bot and the userbot): create public repos, put files,
