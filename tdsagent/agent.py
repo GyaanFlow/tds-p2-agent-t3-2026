@@ -149,7 +149,8 @@ class Agent:
 
     def _known_secrets(self) -> list[str]:
         return ([p.api_key for p in self.llm.specs] + [self.cfg.bot_token, self.cfg.secret_key, self.cfg.admin_api_key,
-                self.cfg.github_token, getattr(self.cfg, "status_token", "")] + list(self._pass_env().values()))
+                self.cfg.github_token, getattr(self.cfg, "status_token", ""),
+                getattr(self.cfg, "tg_session_string", "")] + list(self._pass_env().values()))
 
     def _pass_env(self) -> dict:
         return {n: os.environ[n] for n in self.cfg.sandbox_env_pass if os.environ.get(n)}

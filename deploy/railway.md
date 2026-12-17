@@ -28,8 +28,13 @@ idle services, which a userbot cannot survive; keeping it always-on means the Ho
      ```
    - **Settings -> Deploy**: keep Serverless / App Sleeping **off**, replicas **1**. (`railway.json` already sets this.)
 4. The service starts and prints "No Telegram session yet" every 30 s. That is expected.
-5. Log in ON the server (your terminal): `railway ssh`, then `/app/docker/entrypoint.sh login`. Type your phone number
-   and Telegram code there. Type `exit`. Within 30 s the agent starts and Saved Messages shows "TDS P2 agent online".
+5. Log in once. **Easiest (works even when the Railway console cannot take typing):** on YOUR PC, in the project
+   folder with your `.env` (TG_API_ID / TG_API_HASH), run `python -m tdsagent.userbot login --string`. Type your phone
+   number, the code from the Telegram app and your 2FA password there. The session string is copied to your
+   clipboard (not printed): in Railway add the variable `TG_SESSION_STRING` and paste it. Railway redeploys and the
+   agent logs in with it. Alternative: `railway ssh`, then `/app/docker/entrypoint.sh login`.
+   The session string is full access to your account: only Railway Variables, never a chat, git or a screenshot.
+   If a login is interrupted, nothing half-made is saved and the agent just keeps waiting (no crash loop).
 6. Check: `!status`, then `!selftest` in Saved Messages (see RUNBOOK.md section B).
 
 ## Status page on the Railway URL (optional)

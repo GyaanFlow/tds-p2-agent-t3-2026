@@ -118,6 +118,7 @@ class Settings:
     tg_api_id: int = 0
     tg_api_hash: str = ""
     tg_session: str = "secrets/tg"
+    tg_session_string: str = ""    # TG_SESSION_STRING from `login --string` on your PC (beats the file)
     status_chat: str = "me"        # where the userbot reports and takes !commands ("me" = Saved Messages)
     auto_general: bool = True      # auto-submit general tool tasks
     auto_guess: bool = False       # guess/group tasks wait for your !send by default
@@ -180,6 +181,7 @@ class Settings:
             tg_api_id=_int("TG_API_ID", 0),
             tg_api_hash=os.getenv("TG_API_HASH", ""),
             tg_session=os.getenv("TG_SESSION", "secrets/tg"),
+            tg_session_string=os.getenv("TG_SESSION_STRING", "").strip(),
             status_chat=os.getenv("STATUS_CHAT", "me"),
             auto_general=os.getenv("AUTO_GENERAL", "1") == "1",
             auto_guess=os.getenv("AUTO_GUESS", "0") == "1",

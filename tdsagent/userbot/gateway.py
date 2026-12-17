@@ -31,6 +31,10 @@ def _lock(path: str):
     return f
 
 
+class NotLoggedIn(Exception):
+    """The session (file or TG_SESSION_STRING) exists but is not a completed login."""
+
+
 class TelethonGateway:
     def __init__(self, cfg):
         from telethon import TelegramClient   # lazy
@@ -38,7 +42,11 @@ class TelethonGateway:
         self.cfg = cfg
         # never give up reconnecting (default is 5 tries, then the process would sit offline all night);
         # short flood waits are slept through by Telethon, longer ones are handled in send()
-        self.client = TelegramClient(cfg.tg_session, cfg.tg_api_id, cfg.tg_api_hash,
+        session = cfg.tg_session
+        if getattr(cfg, "tg_session_string", ""):          # TG_SESSION_STRING (made on your PC) beats the file
+            from telethon.sessions import StringSession
+            session = StringSession(cfg.tg_session_string)
+        self.client = TelegramClient(session, cfg.tg_api_id, cfg.tg_api_hash,
                                      connection_retries=-1, retry_delay=5, flood_sleep_threshold=120)
         self.bot = None
         self.status = None
@@ -47,7 +55,8 @@ class TelethonGateway:
     async def start(self):
         await self.client.connect()
         if not await self.client.is_user_authorized():
-            raise SystemExit("Not logged in. Run `python -m tdsagent.userbot login` in your own terminal first.")
+            await self.client.disconnect()
+            raise NotLoggedIn()
         self.bot = await self.client.get_entity(self.cfg.bot_username)
         self.status = "me" if self.cfg.status_chat == "me" else await self.client.get_entity(
             int(self.cfg.status_chat) if self.cfg.status_chat.lstrip("-").isdigit() else self.cfg.status_chat)
@@ -201,7 +210,11 @@ class TelethonGateway:
 async def run(cfg, db, agent) -> None:
     lock = _lock(cfg.tg_session + ".lock")
     gw = TelethonGateway(cfg)
-    await gw.start()
+    try:
+        await gw.start()
+    except BaseException:
+        lock.close()
+        raise
     engine = P2Engine(cfg, db, agent, gw)
     await engine.load_teams()
     if not engine.teams:
@@ -238,14 +251,95 @@ def _start_web(cfg, engine, gw):
     return task, f"🌐 Only {url}/healthz is on. Set STATUS_TOKEN (24+ random characters) in Railway to enable the status page."
 
 
-def login(cfg) -> None:
-    """Interactive login in YOUR terminal. Codes/passwords are typed here and never pass through any chat or log."""
-    from telethon.sync import TelegramClient
-    os.makedirs(os.path.dirname(cfg.tg_session) or ".", exist_ok=True)
-    with TelegramClient(cfg.tg_session, cfg.tg_api_id, cfg.tg_api_hash) as c:
-        me = c.get_me()
-        print(f"Logged in as {me.first_name}. Session saved to {cfg.tg_session}.session (keep it private, never share it).")
+def _ask(prompt: str, secret: bool = False) -> str:
+    """Prompt that fails with a clear message instead of a silent exit when the console cannot take typing."""
+    import getpass
+    import sys
     try:
-        os.chmod(cfg.tg_session + ".session", 0o600)
-    except OSError:
-        pass
+        if secret:
+            return getpass.getpass(prompt)
+        print(prompt, end="", flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            raise EOFError
+        return line.strip()
+    except (EOFError, KeyboardInterrupt, OSError):
+        raise SystemExit(
+            "\nThis console cannot take typed input, so the login stopped here.\n"
+            "Log in on YOUR PC instead:  python -m tdsagent.userbot login --string\n"
+            "then put the copied text into the Railway variable TG_SESSION_STRING.") from None
+
+
+def _to_clipboard(text: str) -> bool:
+    import subprocess
+    import sys
+    cmds = [["clip"]] if sys.platform == "win32" else [["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]]
+    for cmd in cmds:
+        try:
+            enc = "utf-16-le" if cmd == ["clip"] else "utf-8"
+            subprocess.run(cmd, input=text.encode(enc), check=True, timeout=10, capture_output=True)
+            return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False
+
+
+def _start(c) -> None:
+    """Our prompts (clear errors) instead of Telethon's; `with TelegramClient` would run its own start() first."""
+    c.start(phone=lambda: _ask("Phone number with country code (e.g. +91...): "),
+            code_callback=lambda: _ask("Code from your Telegram app: "),
+            password=lambda: _ask("2FA password (hidden): ", secret=True))
+
+
+def login(cfg, as_string: bool = False) -> None:
+    """Interactive login in YOUR terminal. Codes/passwords are typed here and never pass through any chat or log.
+
+    as_string=True (run on your PC): the login becomes a session STRING copied to your clipboard, for the Railway
+    variable TG_SESSION_STRING. Use it when the server console cannot take typing. The string is full access to your
+    account: paste it only into Railway Variables, never into a chat, file in git, or screenshot."""
+    from telethon.sync import TelegramClient
+    if as_string:
+        from telethon.sessions import StringSession
+        c = TelegramClient(StringSession(), cfg.tg_api_id, cfg.tg_api_hash)
+        try:
+            _start(c)
+            me = c.get_me()
+            text = c.session.save()
+        finally:
+            c.disconnect()                     # never stay connected here: Railway will use this login
+        print(f"Logged in as {me.first_name}.")
+        if _to_clipboard(text):
+            print("The session string is now on your CLIPBOARD (it is not printed here).\n"
+                  "Railway -> your service -> Variables -> New Variable: name TG_SESSION_STRING, value: paste (Ctrl+V).\n"
+                  "Then copy something else to clear your clipboard. Do NOT run the agent on this PC with it.")
+        else:
+            print("Could not reach the clipboard. Session string (full access to your account; paste it ONLY into "
+                  "the Railway variable TG_SESSION_STRING, then clear this window):\n\n" + text + "\n")
+        return
+    os.makedirs(os.path.dirname(cfg.tg_session) or ".", exist_ok=True)
+    tmp = cfg.tg_session + ".login-tmp"          # a dropped console never leaves a half-made session behind
+    for leftover in (tmp + ".session", tmp + ".session-journal"):
+        if os.path.exists(leftover):
+            os.remove(leftover)
+    ok = False
+    try:
+        c = TelegramClient(tmp, cfg.tg_api_id, cfg.tg_api_hash)
+        try:
+            _start(c)
+            me = c.get_me()
+        finally:
+            c.disconnect()
+        ok = True
+    finally:
+        if ok:
+            os.replace(tmp + ".session", cfg.tg_session + ".session")
+            try:
+                os.chmod(cfg.tg_session + ".session", 0o600)
+            except OSError:
+                pass
+        else:
+            for leftover in (tmp + ".session", tmp + ".session-journal"):
+                if os.path.exists(leftover):
+                    os.remove(leftover)
+    print(f"Logged in as {me.first_name}. Session saved to {cfg.tg_session}.session (keep it private, never share it).\n"
+          "The agent picks it up within a minute.")
