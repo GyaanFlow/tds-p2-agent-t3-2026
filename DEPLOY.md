@@ -158,6 +158,13 @@ yourself? Send `!auto assist`.
    It never shows keys, the session or your phone number. Anyone with the token can control the agent, so keep it
    as private as a password.
 
+## While you sleep
+- Tasks in the @tdsiitmbot DM and in your team group are answered by the agent itself. A careful second solve checks
+  uncertain answers. If the bot rejects an answer, the agent tries once more using the bot's feedback.
+- Out of AIPipe budget? Your other keys (OpenAI, Claude) answer at once. All AI providers down? It tries again every
+  10 minutes instead of sending anything wrong.
+- Only tasks that ask for your own account or personal data wait for you. The 08:00 summary tells you what happened.
+
 ## Everyday use (type in Saved Messages)
 | Command | What it does |
 |---|---|

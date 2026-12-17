@@ -294,6 +294,71 @@ class P2Engine:
         await self._fallback_drafts()
         await self._daily_digest()
         await self._aipipe_watch()
+        await self._resolve_unanswered()
+
+    RESOLVE_GAP, RESOLVE_TRIES = 600.0, 3
+
+    async def _resolve_unanswered(self) -> None:
+        """Full autonomy: a task left with NO answer (AI providers down, a crash, or a restart mid-solve) is solved
+        again by itself every 10 min, up to 3 times, instead of waiting for you until morning."""
+        if self.cfg.autonomy != "full" or await self.db.get_flag("paused"):
+            return
+        now = self.now()
+        rows = [q for q in await self.db.p2_list("awaiting_owner", 50) if not q["draft"]]
+        rows += await self.db.p2_list("error", 20)
+        rows += [q for q in await self.db.p2_list("processing", 20) if time.time() - (q["updated"] or 0) > 900]
+        for q in rows:
+            key = q["key"]
+            if not q.get("text") or not key.startswith("slug:") or await self.db.get_flag(f"hold:{key}"):
+                continue
+            n = await self.db.get_flag(f"resolve:{key}")
+            if n >= self.RESOLVE_TRIES or now - await self.db.get_flag(f"resolve_ts:{key}") < self.RESOLVE_GAP:
+                continue
+            p = classify(q["text"])
+            if p.kind != "task" or CRITICAL_ASK.search(q["text"]):
+                continue
+            p.deadline = q.get("deadline") or p.deadline
+            budget = min(self.cfg.task_timeout, 300.0)
+            if p.deadline:
+                budget = min(budget, p.deadline - now - self.cfg.deadline_margin)
+                if budget < 20:
+                    await self.db.p2_put(key, status="expired")
+                    await self.event(key, "expired", "no answer before the deadline")
+                    continue
+            await self.db.set_flag(f"resolve:{key}", n + 1)
+            await self.db.set_flag(f"resolve_ts:{key}", int(now))
+            try:
+                ctx = "" if solvers.try_solve(q["text"]) else await self.history_context(q["chat_id"] or 0,
+                                                                                          exclude=q["msg_id"])
+                value, conf, notes, ok = await self._solve(p, budget, context=ctx)
+            except Exception:
+                log.exception("re-solve crashed")
+                continue
+            value = " ".join(str(value).split())
+            if not value:
+                await self.event(key, "resolve_none", f"try {n + 1}/{self.RESOLVE_TRIES}: still no answer")
+                if n + 1 >= self.RESOLVE_TRIES:
+                    await self.say(f"⚠️ After {self.RESOLVE_TRIES} tries I still have no answer for '{q['title']}' [{key}] "
+                                   f"({'; '.join(notes[:1])}). Please look at it, or `!edit {key} <answer>`.")
+                continue
+            team = self.is_team(q["chat_id"] or 0)
+            send, reason, critical = self._decide(p, value, conf, ok, team, False)
+            if send and team and not self._group_quota_ok(q["chat_id"]):
+                send, reason = False, f"team-group limit of {self.cfg.group_msgs_per_hour} posts/hour reached"
+            if send:
+                await self.event(key, "sent_auto", f"re-solved by itself: {reason} (confidence {conf:.2f})")
+                await self._submit(key, value, p.command, p.slug, q["msg_id"], q["title"], conf,
+                                   chat=q["chat_id"] if team else None)
+                continue
+            await self.db.p2_put(key, status="awaiting_owner", draft=value)
+            await self.db.set_flag(f"hold:{key}", 1 if critical else 0)
+            await self.db.set_flag(f"drafted:{key}", int(now))
+            await self.event(key, "draft", f"re-solved: {reason} (confidence {conf:.2f})")
+            due = None if critical else self.fallback_due({**q, "deadline": p.deadline, "drafted": now})
+            await self.say(f"✋ Re-solved '{q['title']}' [{key}] (confidence {conf:.2f}): {value}\nWhy a draft: {reason}. "
+                           + (f"If you do nothing I will send it myself at {self._when(due)}." if due else
+                              "I will NOT send this on my own.")
+                           + f"\n`!send {key}`, `!edit {key} <answer>`, `!skip {key}`.")
 
     async def aipipe_line(self, max_age: float = 0.0) -> str:
         tok = os.getenv("AIPIPE_TOKEN", "").strip()
@@ -321,6 +386,13 @@ class P2Engine:
             return
         self._aipipe_checked = self.now()
         line = await self.aipipe_line()
+        used = re.search(r"\((\d+)%\)", line)
+        if used and int(used[1]) >= 100 and hasattr(self.agent, "llm"):
+            try:
+                self.agent.llm.skip_for("aipipe", 3600, "AIPipe weekly budget used up")
+                self.agent.llm.skip_for("aipipe-or", 3600, "AIPipe weekly budget used up")
+            except Exception:
+                pass
         if ("❌" in line or "⚠️" in line or "EXPIRED" in line or "expires in" in line) and \
                 self.now() - await self.db.get_flag("aipipe_warned") > 12 * 3600:
             await self.db.set_flag("aipipe_warned", int(self.now()))
@@ -581,14 +653,16 @@ class P2Engine:
             send, reason = False, f"team-group limit of {self.cfg.group_msgs_per_hour} posts/hour reached"
         if not send:
             await self.db.p2_put(key, status="awaiting_owner", draft=value)
-            await self.db.set_flag(f"hold:{key}", 1 if critical else 0)
+            await self.db.set_flag(f"hold:{key}", 1 if critical and value else 0)   # no answer: re-solved by itself
             await self.db.set_flag(f"drafted:{key}", int(self.now()))
             await self.event(key, "draft", reason if "confidence" in reason else f"{reason} (confidence {conf:.2f})")
             edit_note = "✏️ The bot EDITED this question; my earlier answer may be stale. " if revised else ""
             due = None if critical else self.fallback_due({**(await self.db.p2_get(key)), "drafted": self.now()})
             plan = (f"If you do nothing I will send it myself at {self._when(due)}." if due else
+                    f"I will try again by myself every {int(self.RESOLVE_GAP // 60)} min ({self.RESOLVE_TRIES} tries)."
+                    if not value and self.cfg.autonomy == "full" and not CRITICAL_ASK.search(p.text or "") else
                     "I will NOT send this on my own." if critical else "")
-            hold = "" if critical else f", `!hold {key}` to stop me sending it"
+            hold = "" if critical and value else f", `!hold {key}` to stop me"
             return await self.say(f"{edit_note}✋ Draft for '{p.title}' [{key}]{where} ({p.sub}, confidence {conf:.2f}): "
                                   f"{value or '(no answer)'}\nWhy: {reason}. {plan}\n{'; '.join(notes[:2])}\n"
                                   f"`!send {key}` to submit, `!edit {key} <answer>` to send yours, `!skip {key}`{hold}.")
@@ -706,6 +780,9 @@ class P2Engine:
         if hints:
             await self.db.lesson_outcome([h["id"] for h in hints if "id" in h], res.ok and res.confidence >= 0.8)
         answer, conf, notes, ok = res.answer, res.confidence, list(res.notes), res.ok
+        if not ok and any(str(n).startswith("llm:") for n in notes):
+            # every AI provider failed: the error text is NOT an answer (it must never be drafted or sent)
+            return "", 0.0, ["AI providers unavailable right now"] + notes[:1], False
         left = budget - (time.monotonic() - t0)
         if (self.cfg.autonomy == "full" and self.cfg.self_check and answer and conf < max(self.cfg.min_confidence, 0.7)
                 and left > 40):

@@ -83,6 +83,9 @@ Full server walkthrough: [DEPLOY.md](DEPLOY.md).
   The agent solves the practice task, submits it and reports **🧪✅ Live test PASSED** with the bot's verdict, or
   **🧪❌ FAILED** with the reason (no practice task arrived, wrong answer, or no verdict within `VERDICT_WAIT`).
   It runs by itself every night at `SELFTEST_DAILY=23:00` IST (the default; empty = off); `!status` shows the last result.
+- **Night safety.** If AIPipe's weekly budget runs out, the next key (OpenAI, Claude, ...) answers at once and AIPipe
+  is skipped for an hour. If every AI provider is down, the agent never sends an error as an answer: it solves the task
+  again by itself every 10 minutes (3 tries) and only then asks you.
 - **Hands-off by default.** The built-in defaults are the recommended setup, so you don't need to set anything. If
   settings were changed, the dashboard shows "custom (N differ)" with a **✨ Use recommended settings** button
   (or send `!recommended` in Saved Messages).

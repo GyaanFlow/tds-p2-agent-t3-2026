@@ -342,3 +342,46 @@ def test_recommended_preset_from_chat_and_dashboard(tmp_path):
     eng2 = P2Engine(cfg(), db, eng.agent, FakeGW())
     run(eng2.load_settings())
     assert eng2.cfg.autonomy == "full" and eng2.cfg.fallback_minutes == 30.0          # preset survives a restart
+
+
+def test_provider_outage_is_never_sent_and_is_resolved_later(tmp_path):
+    """All AI providers down at night: the error text must never become an answer; the agent tries again by
+    itself every 10 minutes and sends when the providers are back."""
+    async def go():
+        dl = parse_deadline(GUESS)
+        eng, gw, db, clock, _ = full(tmp_path, [], dl - 6 * 3600)
+        outage = [types.SimpleNamespace(answer="All LLM providers failed right now. Please retry in a minute.",
+                                        confidence=0.0, notes=["llm: aipipe: down; openai: down"], ok=False)]
+        good = []
+
+        async def solve(q, **k):
+            if outage:
+                return outage.pop(0)
+            return good.pop(0)
+        eng.agent.solve = solve
+        outage.append(outage[0])                                     # first solve + its self-check both fail
+        await eng.on_message(Incoming(100, 70, GUESS))
+        assert gw.sent == [] and "try again by myself every 10 min" in gw.notes[-1]
+        assert "All LLM providers failed" not in " ".join(gw.notes)
+        clock["t"] += 3 * 3600                                       # way past any fallback time: still nothing sent
+        await eng.watchdog()
+        assert not [s for s in gw.sent if "failed" in s[0]]
+        good.extend([types.SimpleNamespace(answer="650", confidence=0.6, notes=[], ok=True)] * 2)
+        clock["t"] += 700
+        await eng.watchdog()
+        assert gw.sent and gw.sent[-1][0] == "/answer participation-guess-3 650"
+        assert (await db.p2_get("slug:participation-guess-3"))["status"] != "awaiting_owner"
+    run(go())
+
+
+def test_resolve_gives_up_after_three_tries_and_tells_you(tmp_path):
+    async def go():
+        dl = parse_deadline(GUESS)
+        eng, gw, db, clock, calls = full(tmp_path, [], dl - 10 * 3600)
+        await eng.on_message(Incoming(100, 70, GUESS))               # solver gives no answer
+        for _ in range(5):
+            clock["t"] += 700
+            await eng.watchdog()
+        assert sum(1 for e in await db.p2_events(50) if e["kind"] == "resolve_none") == 3
+        assert "After 3 tries I still have no answer" in gw.notes[-1] and gw.sent == []
+    run(go())

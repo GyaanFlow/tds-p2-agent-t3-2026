@@ -31,6 +31,8 @@ def _limits(spec: ProviderSpec, max_tokens: int, temperature: float) -> dict:
     return {"max_tokens": max_tokens, "temperature": temperature}
 
 
+_QUOTA = re.compile(r"budget|quota|insufficient|exceeded|usage limit|credit|billing|limit of|spend", re.I)
+
 class LLMError(RuntimeError):
     def __init__(self, msg: str, status: int = 0):
         super().__init__(msg)
@@ -75,6 +77,7 @@ class LLMChain:
         return self._skip_rejected(out)
 
     REJECT_COOLDOWN = 1800.0
+    QUOTA_COOLDOWN = 3600.0          # a used-up budget does not come back in minutes: look again after an hour
 
     def _skip_rejected(self, specs: list[ProviderSpec]) -> list[ProviderSpec]:
         """A key the provider refused (401/403: wrong, expired, out of budget) is tried again only after 30 min,
@@ -140,6 +143,13 @@ class LLMChain:
                     why = " ".join((detail or "").split())[:100]
                     self.rejected[spec.name] = (time.time() + self.REJECT_COOLDOWN, f"{status} {why}".strip())
                     raise LLMError(f"{spec.name}: auth {status}{(' ' + why) if why else ''}", status)
+                if status == 402 or (status == 429 and _QUOTA.search(detail or "")):
+                    # budget / quota used up (e.g. AIPipe's weekly limit): skip this provider for a while and go
+                    # straight to the next one, instead of three slow retries on every single task
+                    br._probing = False
+                    why = " ".join((detail or "").split())[:100]
+                    self.rejected[spec.name] = (time.time() + self.QUOTA_COOLDOWN, f"budget/quota used up ({status}) {why}".strip())
+                    raise LLMError(f"{spec.name}: budget or quota used up", 402)
                 if status == 429:                         # caller quota: back off, no breaker
                     br._probing = False
                     last = LLMError(f"{spec.name}: rate limited", 429)
@@ -168,6 +178,12 @@ class LLMChain:
                     raise
                 last = e
         raise last
+
+    def skip_for(self, name_prefix: str, seconds: float, reason: str) -> None:
+        """Mark providers as unusable for a while (e.g. AIPipe usage check shows the budget is used up)."""
+        for s in self.specs:
+            if s.name == name_prefix or s.name.startswith(name_prefix + "-"):
+                self.rejected[s.name] = (time.time() + seconds, reason)
 
     async def chat(self, messages: list[dict], *, max_tokens: int = 2000, temperature: float = 0.2,
                    extra: Optional[list[ProviderSpec]] = None, deadline: Optional[float] = None,

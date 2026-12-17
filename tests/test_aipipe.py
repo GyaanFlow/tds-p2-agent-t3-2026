@@ -97,3 +97,53 @@ def test_all_keys_refused_still_tries_them():
         assert [s.name for s in chain.ordered()] == ["aipipe"]                     # never an empty provider list
         await http.aclose()
     run(go())
+
+
+def test_used_up_budget_falls_through_at_once_and_is_remembered():
+    """AIPipe's weekly budget runs out at night: the next provider answers straight away (no slow retries),
+    and AIPipe is not asked again on every task for the next hour."""
+    calls = []
+
+    def handler(req):
+        key = req.headers["authorization"].split()[-1]
+        calls.append(key)
+        if key == "pipe":
+            return httpx.Response(429, json={"message": "Usage $2.01 / $2.00 in 7 days exceeded"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    async def go():
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        chain = LLMChain([ProviderSpec("aipipe", "https://a/v1", "pipe", "m"),
+                          ProviderSpec("openai", "https://b/v1", "key", "m")], http=http)
+        msg = [{"role": "user", "content": "x"}]
+        t0 = time.monotonic()
+        assert (await chain.chat(msg)).provider == "openai" and calls == ["pipe", "key"]
+        assert time.monotonic() - t0 < 1.0                                    # no backoff retries on a used-up budget
+        assert "budget/quota used up" in chain.health()["aipipe"]["state"]
+        calls.clear()
+        await chain.chat(msg)
+        assert calls == ["key"]
+        await http.aclose()
+    run(go())
+
+
+def test_plain_rate_limit_is_still_retried():
+    n = {"c": 0}
+
+    def handler(req):
+        n["c"] += 1
+        if n["c"] == 1:
+            return httpx.Response(429, json={"message": "slow down"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    async def go():
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        chain = LLMChain([ProviderSpec("aipipe", "https://a/v1", "pipe", "m")], http=http)
+        assert (await chain.chat([{"role": "user", "content": "x"}])).provider == "aipipe"
+        await http.aclose()
+    run(go())
+
+
+def test_describe_says_used_up():
+    from tdsagent.llm.aipipe import describe
+    assert "used up: your other AI keys answer" in describe({"ok": True, "cost": 2.1, "limit": 2.0, "days": 7})

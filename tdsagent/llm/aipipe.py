@@ -69,7 +69,8 @@ def describe(u: dict) -> str:
     if u.get("limit") is None:
         return f"AIPipe: ${u['cost']:.3f} used (no limit reported)"
     pct = (u["cost"] / u["limit"] * 100) if u["limit"] else 100
-    warn = " ⚠️ almost used up: tasks may fail until it resets" if pct >= 80 else ""
+    warn = (" ⛔ used up: your other AI keys answer until it resets" if pct >= 100 else
+            " ⚠️ almost used up: tasks may fail until it resets" if pct >= 80 else "")
     return f"AIPipe: ${u['cost']:.3f} of ${u['limit']:.2f} used in the last {u.get('days') or 7} days ({pct:.0f}%){warn}"
 
 
