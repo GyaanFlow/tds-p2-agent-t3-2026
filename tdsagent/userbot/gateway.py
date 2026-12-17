@@ -27,8 +27,26 @@ def _lock(path: str):
             import fcntl
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        raise SystemExit("Another copy is already running with this session. Stop it first.") from None
+        f.close()
+        raise AlreadyRunning("Another copy is already running with this session on this machine.") from None
     return f
+
+
+class AlreadyRunning(Exception):
+    """The session lock is held by another copy on the same machine/volume."""
+
+
+# Telegram ended this login for good: waiting cannot fix it, only a NEW login (session string) can.
+_REFUSED = ("AuthKeyDuplicatedError", "AuthKeyUnregisteredError", "SessionRevokedError", "SessionExpiredError",
+            "UserDeactivatedError", "UserDeactivatedBanError", "AuthKeyInvalidError")
+
+
+def refused_reason(e: BaseException) -> str:
+    name = type(e).__name__
+    if name == "AuthKeyDuplicatedError":
+        return ("Telegram ended this login because it was used from two places at once (for example the old and the "
+                "new Railway deploy, or your PC and Railway). Make a NEW session string; see DEPLOY.md")
+    return f"Telegram refused this login ({name}): it was ended in Devices or expired. Make a NEW session string"
 
 
 class NotLoggedIn(Exception):
@@ -64,8 +82,7 @@ class TelethonGateway:
             ok = await self.client.is_user_authorized()
         except refused as e:                                # Telegram ended this login: waiting will not fix it
             await self.client.disconnect()
-            raise NotLoggedIn(f"Telegram refused this login ({type(e).__name__}): it was ended in Devices or used by "
-                              f"two copies at once. Make a new one.")
+            raise NotLoggedIn(refused_reason(e))
         if not ok:
             await self.client.disconnect()
             raise NotLoggedIn("this login is no longer valid (ended in Telegram -> Devices?). Make a new one."
@@ -232,7 +249,10 @@ class TelethonGateway:
             await asyncio.sleep(max(300, self.cfg.discovery_minutes * 60))
 
 
-async def run(cfg, db, agent) -> None:
+async def run(cfg, db, agent, web=None) -> None:
+    """One connected session. Returns when Telegram disconnects; raises NotLoggedIn when the login is missing or was
+    ended by Telegram (also DURING the run, e.g. AuthKeyDuplicatedError), so the supervisor can wait without crashing.
+    web: a web.Switch to show this run's status page on (the supervisor owns the HTTP server)."""
     lock = _lock(cfg.tg_session + ".lock")
     try:
         gw = TelethonGateway(cfg)
@@ -246,7 +266,7 @@ async def run(cfg, db, agent) -> None:
     if not engine.teams:
         await engine.discover_from_common(await gw.common_groups())
     gw.wire(engine)
-    web_task, web_note = _start_web(cfg, engine, gw)
+    web_task, web_note = _start_web(cfg, engine, gw, web)
     await gw.notify(web_note)
     await gw.notify("🟢 TDS P2 agent online. Commands: !help !status !stop !resume !list !send <key> !skip <key> !selftest\n"
                     "Before you sleep: send !selftest here (or /test_agent to the bot) and wait for 🧪✅ Live test PASSED.")
@@ -260,21 +280,33 @@ async def run(cfg, db, agent) -> None:
     stask = asyncio.create_task(gw.sweep_loop(engine))
     try:
         await gw.client.run_until_disconnected()
+    except Exception as e:
+        if type(e).__name__ in _REFUSED:
+            raise NotLoggedIn(refused_reason(e)) from None
+        raise
     finally:
         task.cancel()
         stask.cancel()
         if web_task:
             web_task.cancel()
+        try:
+            await asyncio.wait_for(gw.client.disconnect(), 10)    # release the login at once (never two copies)
+        except Exception:
+            pass
         lock.close()
 
 
-def _start_web(cfg, engine, gw):
-    """Optional status page. No PORT (no web host) -> nothing starts and the agent runs as before."""
+def _start_web(cfg, engine, gw, switch=None):
+    """Optional status page. No PORT (no web host) -> nothing starts and the agent runs as before.
+    With a switch (from the supervisor) the already-running server just shows this run's app."""
     if not cfg.port:
         return None, "🌐 No web port: status page off (the agent does not need it)."
     from .web import MIN_TOKEN, create_status_app, serve
     app = create_status_app(engine, cfg, token=cfg.status_token, connected=gw.client.is_connected)
-    task = asyncio.create_task(serve(app, cfg.port))
+    if switch is not None:
+        switch.app, task = app, None
+    else:
+        task = asyncio.create_task(serve(app, cfg.port))
     url = cfg.public_base_url or f"(no public domain yet; port {cfg.port})"
     if len(cfg.status_token) >= MIN_TOKEN:
         return task, f"🌐 Status page: {url}  (sign in with your STATUS_TOKEN; {url}/healthz is public)"

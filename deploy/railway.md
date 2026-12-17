@@ -28,7 +28,7 @@ table. Short version:
    GITHUB_TOKEN=...             # optional: fine-grained TEST token for GitHub / GitHub Pages tasks
    SANDBOX_ISOLATION=process    # Railway containers cannot create sandbox namespaces; skips a failed attempt per run
    SANDBOX_MEM_MB=512           # keep agent code well under the 1 GB trial cap
-   SELFTEST_DAILY=23:00         # nightly live test (IST)
+   RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0   # never run the old and new deploy together (one login = one copy)
    ```
 4. **Volume** mounted at `/data`: keeps the database (answered tasks, drafts, team group) across redeploys. The
    login does NOT depend on it when you use `TG_SESSION_STRING`.
@@ -57,10 +57,20 @@ The agent does not need a URL. If you want one: **Settings -> Networking -> Gene
 - The signed-in page is also the control room: drafts (Send / Send my edit / Hold / Skip), settings (autonomy,
   fallback timing, history, ...), decision log and 7-day stats. Anyone with `STATUS_TOKEN` can control the agent:
   keep it as private as a password.
-- Optional variables (defaults are fine): `AUTONOMY=full|assist`, `FALLBACK_MINUTES=15`, `AUTO_RETRY=1`,
-  `DIGEST_DAILY=08:00`, `HISTORY_MESSAGES=80`, `HISTORY_TEAMMATES=1`, `AGREEMENT_RULE=...`. All of them can also be
+- Optional variables (the defaults ARE the recommended hands-off setup): `AUTONOMY=full|assist`, `FALLBACK_MINUTES=30`,
+  `FALLBACK_IDLE_MINUTES=120`, `AUTO_RETRY=1`, `SELFTEST_DAILY=23:00`, `DIGEST_DAILY=08:00`, `START_DELAY=25`, `HISTORY_MESSAGES=80`, `HISTORY_TEAMMATES=1`, `AGREEMENT_RULE=...`. All of them can also be
   changed live with `!set` in Saved Messages or on the status page.
 - Before you log in (the "No Telegram session yet" phase) the URL answers 502: nothing runs yet.
+
+## Why "one copy" matters (AuthKeyDuplicatedError)
+Telegram permanently kills a login that is used from two places at the same moment. On Railway this can happen during
+a redeploy, when the new copy starts before the old one has stopped. Three protections are in place:
+- `RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0` (set it in Variables).
+- The agent waits `START_DELAY` (25 s on Railway) before connecting.
+- A stopping copy disconnects at once on SIGTERM.
+
+If it still happens, make a new session string and replace `TG_SESSION_STRING`. Until then the agent waits without
+crashing, and `/healthz` and the status page say "login needed".
 
 ## Rules that keep this safe
 - Exactly **one** running copy of the userbot. Do not also run it on your laptop with this account.

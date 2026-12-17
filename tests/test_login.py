@@ -73,18 +73,82 @@ def test_not_logged_in_waits_instead_of_crashing(monkeypatch):
     from tdsagent.userbot import __main__ as m
     calls = {"run": 0}
 
-    async def fake_run(cfg, db, agent):
+    async def fake_run(cfg, db, agent, web=None):
         calls["run"] += 1
         if calls["run"] < 3:
-            raise gateway.NotLoggedIn()
+            raise gateway.NotLoggedIn("no Telegram login yet")
+        raise RuntimeError("network blip")                         # any other error: logged, retried, never a crash
+
+    async def no_sleep(s):
+        return None
 
     monkeypatch.setattr(m.gateway, "run", fake_run)
-    monkeypatch.setattr(m, "build", lambda cfg: (cfg, None, None))
-    monkeypatch.setattr(m.time, "sleep", lambda s: None)
-    monkeypatch.setattr(m, "install_log_redaction", lambda: None)
-    monkeypatch.setattr(m.Settings, "from_env", classmethod(lambda cls: types.SimpleNamespace(tg_api_id=1, tg_api_hash="h")))
-    monkeypatch.setattr(sys, "argv", ["x", "run"])
-    assert m.main() == 0 and calls["run"] == 3                       # retried until the login appeared
+    c = types.SimpleNamespace(port=0)
+    assert run(m.supervise(c, None, None, delay=0, sleep=no_sleep, max_rounds=4)) == 1
+    assert calls["run"] == 4                                       # kept trying: no exit, no crash loop
+
+
+def test_runtime_auth_key_duplicated_becomes_not_logged_in(tmp_path, monkeypatch):
+    """The live failure: the login was killed WHILE running (two deploys at once). It must become a clean
+    NotLoggedIn (supervisor waits, status page says so), and the client must be disconnected."""
+    from telethon import errors
+    from tdsagent.agent import Agent
+    from tdsagent.db import DB
+    from tests.test_all import ScriptedLLM, cfg as mkcfg
+    state = {"disconnected": False}
+
+    class Client:
+        async def run_until_disconnected(self):
+            raise errors.AuthKeyDuplicatedError(request=None)
+        async def disconnect(self):
+            state["disconnected"] = True
+        def is_connected(self):
+            return False
+
+    class FakeGateway:
+        def __init__(self, c):
+            self.client = Client()
+        async def start(self):
+            pass
+        async def common_groups(self):
+            return []
+        def wire(self, engine):
+            pass
+        async def notify(self, text):
+            pass
+        async def discovery_loop(self, engine):
+            pass
+        async def sweep_loop(self, engine):
+            pass
+
+    monkeypatch.setattr(gateway, "TelethonGateway", FakeGateway)
+    c = mkcfg(tg_session=str(tmp_path / "s" / "tg"), port=0)
+    try:
+        run(gateway.run(c, DB(str(tmp_path / "d.db")), Agent(c, ScriptedLLM([]))))
+        raise AssertionError("expected NotLoggedIn")
+    except gateway.NotLoggedIn as e:
+        assert "two places at once" in str(e) and "NEW session string" in str(e)
+    assert state["disconnected"]
+    lock = gateway._lock(c.tg_session + ".lock")                    # the lock was released
+    lock.close()
+
+
+def test_waiting_page_and_startup_delay(monkeypatch):
+    from fastapi.testclient import TestClient
+    from tdsagent.userbot import __main__ as m
+    from tdsagent.userbot.web import Switch, create_waiting_app
+    state = {"telegram": "login needed"}
+    c = TestClient(Switch(create_waiting_app(state)))
+    h = c.get("/healthz")
+    assert h.status_code == 200 and h.json()["telegram"] == "login needed"
+    assert "TG_SESSION_STRING" in c.get("/").text and c.get("/api/status").status_code == 404
+    for k in ("START_DELAY", "RAILWAY_DEPLOYMENT_ID", "RAILWAY_ENVIRONMENT"):
+        monkeypatch.delenv(k, raising=False)
+    assert m.startup_delay() == 0
+    monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID", "x")
+    assert m.startup_delay() == 25
+    monkeypatch.setenv("START_DELAY", "5")
+    assert m.startup_delay() == 5
 
 
 def test_broken_session_string_is_a_clear_not_logged_in(tmp_path):
@@ -111,4 +175,4 @@ def test_refused_login_is_not_logged_in(tmp_path, monkeypatch):
         run(gw.start())
         raise AssertionError("expected NotLoggedIn")
     except gateway.NotLoggedIn as e:
-        assert "two copies" in str(e) and "Make a new one" in str(e)
+        assert "two places at once" in str(e) and "NEW session string" in str(e)

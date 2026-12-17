@@ -61,6 +61,8 @@ class ScriptedLLM:
 
 def cfg(**kw):
     kw.setdefault("autonomy", "assist")       # older tests cover draft-first; tests/test_autonomy.py covers "full"
+    kw.setdefault("selftest_daily", "")       # scheduled jobs off unless a test asks: results must not depend on the hour
+    kw.setdefault("digest_daily", "")
     s = Settings(bot_token="123456:" + "A" * 35, admin_ids=frozenset({ADMIN}), secret_key="s3cret-key-123", **kw)
     return s
 

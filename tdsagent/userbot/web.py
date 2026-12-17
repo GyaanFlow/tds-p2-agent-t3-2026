@@ -55,7 +55,8 @@ _FLASH = {"selftest": "Live test started: the result appears here and in Saved M
           "sweep": "Checked for missed messages.", "games": "Asked the bot for /games.", "pause": "Paused.",
           "resume": "Resumed.", "send": "Draft sent.", "edit": "Your answer was sent.", "skip": "Draft skipped.",
           "hold": "Held: the agent will not send it on its own.", "settings": "Settings saved.",
-          "nochange": "Nothing changed.", "bad": "That did not work (unknown key, or nothing to send)."}
+          "nochange": "Nothing changed.", "preset": "Recommended hands-off settings applied.",
+          "preset_same": "Already on the recommended hands-off settings.", "bad": "That did not work (unknown key, or nothing to send)."}
 _KIND = {"sent_auto": "🤖 sent by itself", "sent_fallback": "🤖 sent (you were silent)", "draft": "✋ draft",
          "accepted": "✔️ accepted", "rejected": "❌ rejected", "retry": "🔁 retried", "retry_none": "🤷 no better answer",
          "owner_send": "👤 you sent", "owner_edit": "👤 you edited", "owner_skip": "👤 you skipped",
@@ -232,6 +233,7 @@ def create_status_app(engine, cfg, *, token: str, connected=lambda: True, starte
             "providers": prov,
             "aipipe": ai,
             "settings": engine.settings_view(),
+            "not_recommended": engine.not_recommended(),
         }
         return _scrub(data, secrets())
 
@@ -298,6 +300,11 @@ def create_status_app(engine, cfg, *, token: str, connected=lambda: True, starte
             return bad
         from .engine import EDITABLE
         f = await _form(req)
+        if f.get("preset") == "recommended":
+            changed = await engine.apply_recommended(by="status page")
+            if wants_json(req):
+                return JSONResponse({"ok": True, "changed": changed, "invalid": []})
+            return RedirectResponse(f"/?m={'preset' if changed else 'preset_same'}", status_code=303)
         changed, errors = [], []
         for name in EDITABLE:
             if name not in f:
@@ -348,6 +355,47 @@ def create_status_app(engine, cfg, *, token: str, connected=lambda: True, starte
         live = qp.get("live") == "1"
         return HTMLResponse(_page(_dashboard(await status(), qp.get("m", ""), qp.get("f", ""), bad_names, live, EDITABLE),
                                   refresh=live))
+
+    return app
+
+
+class Switch:
+    """ASGI app that forwards to whichever app is current: the 'waiting' page while there is no Telegram login,
+    the real status page while the agent runs. One HTTP server for the whole life of the process."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        await self.app(scope, receive, send)
+
+
+def create_waiting_app(state: dict, *, started: float | None = None, clock=time.time) -> FastAPI:
+    """Shown while the agent cannot run (no login yet, login ended by Telegram, reconnecting). Public and minimal:
+    /healthz says so (still 200, so the platform keeps this deploy), / says what to do. No secrets, no reason text
+    beyond a fixed category."""
+    started = started or clock()
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def headers(req: Request, call_next):
+        resp = await call_next(req)
+        for k, v in _HEADERS.items():
+            resp.headers.setdefault(k, v)
+        return resp
+
+    @app.get("/healthz")
+    async def healthz():
+        return {"ok": True, "telegram": state.get("telegram", "starting"), "uptime_s": int(clock() - started)}
+
+    @app.get("/")
+    async def home():
+        what = {"login needed": "Telegram login needed. Make a new session string on your PC "
+                                "(python -m tdsagent.userbot login --string) and put it in the Railway variable "
+                                "TG_SESSION_STRING. Railway restarts the agent by itself.",
+                "starting": "Starting up: connecting to Telegram in a few seconds.",
+                "reconnecting": "Telegram connection lost: reconnecting by itself."}.get(state.get("telegram"), "Starting.")
+        return HTMLResponse(_page(f"<h1>TDS P2 agent</h1><div class='card'><p>{html.escape(what)}</p>"
+                                  "<p class='mut'>This page refreshes every 20 s.</p></div>", refresh=True))
 
     return app
 
@@ -440,7 +488,13 @@ def _dashboard(s: dict, flash: str, filt: str, bad_names: list, live: bool, edit
                + card("Waiting for you", str(sum(1 for d in s["drafts"] if d["waits_for_you"])),
                       "warn" if any(d["waits_for_you"] for d in s["drafts"]) else "ok")
                + card("Uptime", f"{up // 86400}d {up % 86400 // 3600}h {up % 3600 // 60}m")
+               + card("Settings", "recommended ✓" if not s["not_recommended"] else f"custom ({len(s['not_recommended'])} differ)",
+                      "ok" if not s["not_recommended"] else "warn")
                + "</div>")
+    if s["not_recommended"]:
+        out.append("<div class='flash e'>Some automation settings differ from the hands-off recommendation ("
+                   f"{esc(', '.join(s['not_recommended']))}). "
+                   + post("/api/settings", "✨ Use recommended settings", "p", {"preset": "recommended"}) + "</div>")
 
     out.append("<div class='card'><div class='row'>"
                + post("/api/selftest", "🧪 Run live test", "p") + post("/api/sweep", "🔁 Check missed messages")
@@ -531,7 +585,8 @@ def _dashboard(s: dict, flash: str, filt: str, bad_names: list, live: bool, edit
     out.append("<div class='card' id='settings'><details><summary>⚙️ Settings (owner only; Saved Messages is told of every "
                "change)</summary><form method='post' action='/api/settings' style='display:block;margin-top:10px'>"
                f"<div class='set'>{''.join(fields)}</div><p><button class='p'>Save settings</button></p></form>"
-               "</details></div>")
+               + post("/api/settings", "✨ Reset to recommended hands-off settings", "", {"preset": "recommended"})
+               + "</details></div>")
     out.append("<p class='mut'>Keys, tokens, the Telegram session and question texts are never shown here. "
                "<a href='/api/status'>JSON</a> · <a href='/healthz'>/healthz</a></p>")
     return "".join(out)
@@ -542,7 +597,8 @@ async def serve(app: FastAPI, port: int) -> None:
     try:
         import uvicorn
         server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning",
-                                               proxy_headers=True, forwarded_allow_ips="*", access_log=False))
+                                               proxy_headers=True, forwarded_allow_ips="*", access_log=False,
+                                               lifespan="off"))   # no startup hooks: avoids a noisy CancelledError on stop
         server.install_signal_handlers = lambda: None   # the agent owns signals
         await server.serve()
     except Exception:

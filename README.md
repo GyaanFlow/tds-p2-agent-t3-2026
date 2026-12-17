@@ -51,8 +51,9 @@ Full server walkthrough: [DEPLOY.md](DEPLOY.md).
   - **Low confidence** gets a second, independent, more careful solve. Two agreeing solves are trusted. Research shows a
     model's self-reported confidence alone is a poor signal.
   - **Still unsure, or an agreement game** (*Split the Marks*) without your `AGREEMENT_RULE`: it becomes a draft in
-    Saved Messages, and **if you don't reply, the agent sends it itself `FALLBACK_MINUTES` (15) before the deadline**
-    (`FALLBACK_IDLE_MINUTES` after the draft when there is no deadline). `!hold <key>` stops that.
+    Saved Messages, and **if you don't reply, the agent sends it itself 2 hours after the draft
+    (`FALLBACK_IDLE_MINUTES=120`) or 30 minutes before the deadline (`FALLBACK_MINUTES=30`), whichever comes first**,
+    so answers still go in early. `!hold <key>` stops that.
   - **Critical items only wait for you**: an answer that looks like a secret, a task asking for account or personal
     data (password, OTP, login code, keys, bank/card, phone number), or no answer at all.
   - **The bot says "incorrect"?** It re-solves once (`AUTO_RETRY`) with the bot's feedback and resubmits only a
@@ -81,7 +82,10 @@ Full server walkthrough: [DEPLOY.md](DEPLOY.md).
 - **Live test before you sleep**: send `!selftest` in Saved Messages (or `/test_agent` to @tdsiitmbot from your phone).
   The agent solves the practice task, submits it and reports **🧪✅ Live test PASSED** with the bot's verdict, or
   **🧪❌ FAILED** with the reason (no practice task arrived, wrong answer, or no verdict within `VERDICT_WAIT`).
-  `SELFTEST_DAILY=23:00` repeats it every day at that time (IST); `!status` shows the last result.
+  It runs by itself every night at `SELFTEST_DAILY=23:00` IST (the default; empty = off); `!status` shows the last result.
+- **Hands-off by default.** The built-in defaults are the recommended setup, so you don't need to set anything. If
+  settings were changed, the dashboard shows "custom (N differ)" with a **✨ Use recommended settings** button
+  (or send `!recommended` in Saved Messages).
 - **Control room (optional status page)**: on Railway's URL, `/healthz` is public (ok, Telegram connected, uptime).
   `/`, after you sign in with `STATUS_TOKEN`, shows:
   - health cards: agent, Telegram, autonomy, last live test, items waiting for you, uptime

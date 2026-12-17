@@ -105,8 +105,12 @@ python -m tdsagent.userbot login --string
    AIPIPE_TOKEN=eyJ...
    SANDBOX_ISOLATION=process
    SANDBOX_MEM_MB=512
-   SELFTEST_DAILY=23:00
+   RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0
    ```
+   The last line matters. During a redeploy, Railway otherwise runs the old and the new copy side by side for a
+   while. Two copies on one Telegram login make Telegram kill that login for good (`AuthKeyDuplicatedError`). The
+   agent also protects itself: on Railway a new copy waits 25 s before connecting (`START_DELAY`), and a stopping
+   copy disconnects at once.
    Add `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GITHUB_TOKEN` too if you have them. Click **Update Variables**.
 5. **Add a volume** (it keeps the agent's memory: answered tasks, drafts, the team group). Right-click the service
    (or use **+ Create**) -> **Volume** -> mount path **`/data`**. Without it the agent still works and still stays
@@ -120,8 +124,8 @@ Railway redeploys by itself after every variable change.
 1. In Telegram, open **Saved Messages**. Within a minute you should see **🟢 TDS P2 agent online**.
 2. Type `!status` in Saved Messages. You should see `running`, your AI providers, and your AIPipe budget if you use it.
 3. **Live test before you sleep:** type `!selftest`. The agent asks @tdsiitmbot for the 0-mark practice task, answers
-   it by itself, and reports **🧪✅ Live test PASSED** with the bot's verdict. `SELFTEST_DAILY=23:00` repeats this
-   every night at 23:00 IST.
+   it by itself, and reports **🧪✅ Live test PASSED** with the bot's verdict. It repeats this by itself every night
+   at 23:00 IST.
 4. Don't mute or block @tdsiitmbot, and leave its notifications on (`/notifications on` if the bot offers it),
    so tasks reach your account.
 
@@ -129,7 +133,7 @@ That's it. You can turn your PC off.
 
 **What the agent does on its own (default `AUTONOMY=full`):** it answers tasks in the bot DM and your team group by
 itself. Low confidence gets a second check. Anything still uncertain becomes a draft in Saved Messages, and if you
-don't reply, **the agent sends it itself 15 minutes before the deadline**. Only critical items wait for you: answers
+don't reply, **the agent sends it itself within 2 hours (or 30 minutes before the deadline, if sooner)**. Only critical items wait for you: answers
 that look like a secret, or tasks asking for passwords, codes, keys, bank details or your phone number. Every
 morning at 08:00 IST you get a summary. Before each decision it reads the chat's history (the bot's past results
 and feedback, the team's agreements; cleaned of secrets, emails and phone numbers). Prefer to approve everything
@@ -166,6 +170,7 @@ yourself? Send `!auto assist`.
 | `!hold <key>` | the agent must not send this draft on its own |
 | `!settings`, `!set <name> <value>` | see / change settings live (e.g. `!set fallback_minutes 30`) |
 | `!auto full` / `!auto assist` | act alone (default) / drafts first |
+| `!recommended` | put every automation setting back to the hands-off defaults (same as the dashboard button) |
 | `!teams`, `!bindteam` | show the P2 team group / bind it (type `!bindteam` *inside* the right group) |
 
 ## Updating the agent later
@@ -187,7 +192,9 @@ Every row below is a real problem we hit while building and deploying this.
 | **Logged out after every redeploy** | The login was a file inside the container, with no volume at `/data` | Use `TG_SESSION_STRING` (step 5). It's stored in Railway Variables, so redeploys can't lose it |
 | Railway console login **stops at the phone number** and the service keeps restarting | The web console can't always take typing; an interrupted login left an empty session | Don't log in on the server. Use `login --string` on your PC (step 5). The agent now waits instead of crash-looping |
 | Logs say **"not a valid session string (only part of it was pasted?)"** | The value was cut off or changed while pasting | Run step 5 again and paste with Ctrl+V straight into Railway, replacing the old value |
-| Logs say **"Telegram refused this login … used by two copies at once"** or **"no longer valid"** | The session was ended in Telegram -> Devices, or two copies used it at once (PC + Railway) | Stop any copy on your PC, run step 5 again, replace `TG_SESSION_STRING` |
+| Logs say **`AuthKeyDuplicatedError`** / **"used from two places at once"** | Two copies used the same login at the same moment: the old and the new deploy overlapping, or your PC and Railway. Telegram then kills that login for good | Make a NEW string (step 5) and replace `TG_SESSION_STRING`. Add `RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0` (step 6.4) and never run the agent on your PC while Railway runs it |
+| Logs say **"Telegram refused this login"** or **"no longer valid"** | The session was ended in Telegram -> Devices, or it expired | Run step 5 again and replace `TG_SESSION_STRING` |
+| The status page says **"Telegram login needed"** | The agent is up but has no working login (see the two rows above) | Same fix: a new `TG_SESSION_STRING`. The page and `/healthz` keep working meanwhile |
 | `check_env` shows **AIPipe 401 "Invalid Compact JWS"** | That isn't an AIPipe token (no `eyJ` start, no dots) | Copy the token again from https://aipipe.org/login |
 | `check_env` shows **404 "model … has been deprecated"** | OpenAI retired that model (for example `gpt-4.1-nano`, `gpt-5-nano`, `gpt-5-mini`) | The defaults are current. If you set `OPENAI_MODEL` or `AIPIPE_MODEL` yourself, change it or delete it |
 | A key works in `check_env` but the agent still uses the old one | The same name appeared twice in `.env` | The **last** line now wins. Keep one line per name |

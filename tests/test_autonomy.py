@@ -305,3 +305,40 @@ def test_fallback_never_sends_a_relay_when_relay_is_off(tmp_path):
         await eng._fallback_drafts()
         assert gw.sent == []
     run(go())
+
+
+def test_defaults_are_the_recommended_hands_off_preset():
+    from tdsagent.config import Settings
+    from tdsagent.userbot.engine import RECOMMENDED
+    s = Settings(bot_token="1:" + "A" * 35, admin_ids=frozenset({1}), secret_key="k" * 16)
+    assert {k: getattr(s, k) for k in RECOMMENDED} == RECOMMENDED
+
+
+def test_draft_goes_out_early_not_only_at_the_deadline(tmp_path):
+    eng, *_ = full(tmp_path, [], 1.8e9, fallback_minutes=30.0, fallback_idle_minutes=120.0)
+    made = 1.8e9
+    assert eng.fallback_due({"drafted": made, "deadline": made + 3 * 86400}) == made + 7200      # 2 h, not 3 days
+    assert eng.fallback_due({"drafted": made, "deadline": made + 3600}) == made + 1800           # 30 min before
+    assert eng.fallback_due({"drafted": made, "deadline": made + 600}) == made + 120             # always 2 min to react
+    assert eng.fallback_due({"drafted": made}) == made + 7200
+
+
+def test_recommended_preset_from_chat_and_dashboard(tmp_path):
+    eng, gw, db, *_ = full(tmp_path, [], 1.8e9, autonomy="assist", self_check=False, history_messages=0)
+    run(eng.on_owner("!recommended"))
+    assert eng.cfg.autonomy == "full" and eng.cfg.self_check and eng.cfg.history_messages == 80
+    assert "Recommended hands-off settings applied" in gw.notes[-1] and not eng.not_recommended()
+    run(eng.on_owner("!recommended"))
+    assert "Already on the recommended" in gw.notes[-1]
+    run(eng.set_setting("fallback_minutes", "90"))
+    c = TestClient(create_status_app(eng, eng.cfg, token=TOKEN), base_url=f"https://{HOST}")
+    same = {"Origin": f"https://{HOST}"}
+    c.post("/login", data={"token": TOKEN}, headers=same)
+    page = c.get("/").text
+    assert "custom (1 differ)" in page and "Use recommended settings" in page
+    r = c.post("/api/settings", data={"preset": "recommended"}, headers=same, follow_redirects=False)
+    assert r.headers["location"] == "/?m=preset" and eng.cfg.fallback_minutes == 30.0
+    assert "recommended ✓" in c.get("/").text
+    eng2 = P2Engine(cfg(), db, eng.agent, FakeGW())
+    run(eng2.load_settings())
+    assert eng2.cfg.autonomy == "full" and eng2.cfg.fallback_minutes == 30.0          # preset survives a restart

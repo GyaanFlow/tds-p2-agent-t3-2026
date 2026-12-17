@@ -129,7 +129,7 @@ class Settings:
     auto_team: bool = False        # answers inside a bound team group wait for your !send by default
     auto_relay: bool = True        # Agent Relay: share your fragment + submit the combined code automatically
     auto_bind_team: bool = True    # find the P2 team group by itself (groups shared with the bot + the menu's group name)
-    selftest_daily: str = ""       # "HH:MM" (IST): send /test_agent once a day and report PASS/FAIL ("" = off)
+    selftest_daily: str = "23:00"  # "HH:MM" (IST): send /test_agent once a day and report PASS/FAIL ("" = off)
     verdict_wait: int = 180        # seconds to wait for the bot's verdict before warning you
     min_confidence: float = 0.6
     deadline_margin: float = 45.0
@@ -138,8 +138,8 @@ class Settings:
     # "assist" = the older draft-first behaviour driven by the AUTO_* flags.
     autonomy: str = "full"
     self_check: bool = True          # low confidence: a second independent solve must agree before trusting it
-    fallback_minutes: float = 15.0   # unanswered draft with a deadline: the agent sends it this long before the deadline
-    fallback_idle_minutes: float = 60.0   # unanswered draft without a deadline: sent after this long
+    fallback_minutes: float = 30.0   # an unanswered draft is sent at the latest this long before its deadline ...
+    fallback_idle_minutes: float = 120.0  # ... or this long after it was made, whichever comes first
     auto_retry: int = 1              # after the bot rejects an answer: re-solve with its feedback, this many times
     group_msgs_per_hour: int = 8     # cap on the agent's own posts per team group per hour (no spam)
     agreement_rule: str = ""         # your standing rule for agreement games, e.g. "always pick 0.5"
@@ -205,15 +205,15 @@ class Settings:
             auto_team=os.getenv("AUTO_TEAM", "0") == "1",
             auto_relay=os.getenv("AUTO_RELAY", "1") == "1",
             auto_bind_team=os.getenv("AUTO_BIND_TEAM", "1") == "1",
-            selftest_daily=os.getenv("SELFTEST_DAILY", "").strip(),
+            selftest_daily=os.getenv("SELFTEST_DAILY", "23:00").strip(),
             verdict_wait=max(60, _int("VERDICT_WAIT", 180)),
             min_confidence=_float("MIN_CONFIDENCE", 0.6),
             deadline_margin=_float("DEADLINE_MARGIN", 45.0),
             autonomy=(os.getenv("AUTONOMY", "full").strip().lower() if os.getenv("AUTONOMY", "full").strip().lower()
                       in ("full", "assist") else "full"),
             self_check=os.getenv("SELF_CHECK", "1") == "1",
-            fallback_minutes=_float("FALLBACK_MINUTES", 15.0),
-            fallback_idle_minutes=_float("FALLBACK_IDLE_MINUTES", 60.0),
+            fallback_minutes=_float("FALLBACK_MINUTES", 30.0),
+            fallback_idle_minutes=_float("FALLBACK_IDLE_MINUTES", 120.0),
             auto_retry=max(0, min(3, _int("AUTO_RETRY", 1))),
             group_msgs_per_hour=max(1, _int("GROUP_MSGS_PER_HOUR", 8)),
             agreement_rule=os.getenv("AGREEMENT_RULE", "").strip()[:200],

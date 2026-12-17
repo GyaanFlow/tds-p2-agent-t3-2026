@@ -65,8 +65,8 @@ EDITABLE = {
     "auto_open": ("bool", None, "open new questions from /games"),
     "self_check": ("bool", None, "second solve when confidence is low"),
     "min_confidence": ("float", (0.0, 1.0), "below this an answer becomes a draft"),
-    "fallback_minutes": ("float", (1.0, 720.0), "send unanswered drafts this many min before the deadline"),
-    "fallback_idle_minutes": ("float", (5.0, 1440.0), "send unanswered drafts without a deadline after this"),
+    "fallback_minutes": ("float", (1.0, 720.0), "unanswered drafts go out at the latest this many min before the deadline"),
+    "fallback_idle_minutes": ("float", (5.0, 1440.0), "... or this many min after the draft was made, whichever is first"),
     "auto_retry": ("int", (0, 3), "re-solves after the bot rejects an answer"),
     "group_msgs_per_hour": ("int", (1, 60), "max agent posts per team group per hour"),
     "selftest_daily": ("hhmm", None, "daily live test time IST (HH:MM, empty = off)"),
@@ -74,6 +74,16 @@ EDITABLE = {
     "agreement_rule": ("text", 200, "your rule for agreement games, e.g. always pick 0.5"),
     "history_messages": ("int", (0, 200), "past chat messages the solver reads for context (0 = off)"),
     "history_teammates": ("bool", None, "include teammates' group messages (anonymised) in that context"),
+}
+
+
+# the hands-off setup: the agent works alone, double-checks, answers early, and tests itself every night.
+# agreement_rule is personal (how you split marks with your team), and auto_general/auto_guess/auto_team only matter in
+# assist mode (where you WANT drafts), so the preset leaves those as they are.
+RECOMMENDED = {
+    "autonomy": "full", "auto_relay": True, "auto_open": True, "self_check": True, "min_confidence": 0.6, "fallback_minutes": 30.0,
+    "fallback_idle_minutes": 120.0, "auto_retry": 1, "group_msgs_per_hour": 8, "selftest_daily": "23:00",
+    "digest_daily": "08:00", "history_messages": 80, "history_teammates": True,
 }
 
 
@@ -173,6 +183,25 @@ class P2Engine:
     def settings_view(self) -> dict:
         return {k: getattr(self.cfg, k) for k in EDITABLE}
 
+    def not_recommended(self) -> list[str]:
+        return [k for k, v in RECOMMENDED.items() if getattr(self.cfg, k) != v]
+
+    async def apply_recommended(self, by: str = "you") -> list[str]:
+        """One click / one command: every automation setting back to the hands-off preset. Returns what changed."""
+        changed = []
+        for k, v in RECOMMENDED.items():
+            if getattr(self.cfg, k) != v:
+                setattr(self.cfg, k, v)
+                changed.append(k)
+        if changed:
+            row = await self.db.p2_get("meta:settings")
+            saved = json.loads(row["text"]) if row and row.get("text") else {}
+            saved.update({k: RECOMMENDED[k] for k in changed})
+            await self.db.p2_put("meta:settings", title="settings", status="meta", text=json.dumps(saved))
+            await self.event("settings", "settings", f"recommended preset ({', '.join(changed)}) by {by}")
+            await self.say(f"⚙️ Recommended hands-off settings applied by {by}: {', '.join(changed)}.")
+        return changed
+
     async def set_setting(self, name: str, raw, by: str = "you") -> str:
         """Owner-only (Saved Messages or the signed-in status page). Returns a message; raises ValueError."""
         name = (name or "").strip().lower()
@@ -206,9 +235,10 @@ class P2Engine:
         if self.cfg.autonomy != "full":
             return None
         made = q.get("drafted") or q.get("updated") or self.now()
+        due = made + self.cfg.fallback_idle_minutes * 60          # you get a window, but the answer still goes in early
         if q.get("deadline"):
-            return max(made + 120, q["deadline"] - self.cfg.fallback_minutes * 60)
-        return made + self.cfg.fallback_idle_minutes * 60
+            due = min(due, q["deadline"] - self.cfg.fallback_minutes * 60)
+        return max(made + 120, due)                               # always at least 2 minutes to react
 
     def _when(self, t: float | None) -> str:
         return dt.datetime.fromtimestamp(t, IST).strftime("%d %b %H:%M IST") if t else ""
@@ -1029,7 +1059,7 @@ class P2Engine:
             mode = ("I answer by myself; only critical items wait for you, and drafts you leave unanswered are sent by "
                     "me before the deadline (!hold stops that)." if self.cfg.autonomy == "full" else "drafts wait for your !send.")
             return await self.say("!status !stop !resume !list !send <key> !edit <key> <answer> !skip <key> !hold <key> "
-                                  "!retry <key> !selftest !games !teams !unbindteam <id> !digest !settings !set <name> <value> "
+                                  "!retry <key> !selftest !games !teams !unbindteam <id> !digest !settings !set <name> <value> !recommended "
                                   f"!auto full|assist\nAutonomy is {self.cfg.autonomy.upper()}: {mode}\n"
                                   "!selftest = live test with the real bot. In your team group: !bindteam once.")
         if cmd == "!digest":
@@ -1037,6 +1067,9 @@ class P2Engine:
         if cmd == "!settings":
             return await self.say("Settings (change with !set <name> <value>):\n" + "\n".join(
                 f"{k} = {getattr(self.cfg, k)!r}  ({EDITABLE[k][2]})" for k in EDITABLE))
+        if cmd in ("!recommended", "!preset") or (cmd == "!set" and arg.lower() == "recommended"):
+            changed = await self.apply_recommended(by="you (Saved Messages)")
+            return None if changed else await self.say("Already on the recommended hands-off settings.")
         if cmd in ("!set", "!auto"):
             name, _, val = (("autonomy " + arg) if cmd == "!auto" else arg).partition(" ")
             try:
