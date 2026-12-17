@@ -112,6 +112,8 @@ class Settings:
     auto_team: bool = False        # answers inside a bound team group wait for your !send by default
     auto_relay: bool = True        # Agent Relay: share your fragment + submit the combined code automatically
     auto_bind_team: bool = True    # find the P2 team group by itself (groups shared with the bot + the menu's group name)
+    selftest_daily: str = ""       # "HH:MM" (IST): send /test_agent once a day and report PASS/FAIL ("" = off)
+    verdict_wait: int = 180        # seconds to wait for the bot's verdict before warning you
     min_confidence: float = 0.6
     deadline_margin: float = 45.0
     discovery_minutes: int = 30
@@ -170,6 +172,8 @@ class Settings:
             auto_team=os.getenv("AUTO_TEAM", "0") == "1",
             auto_relay=os.getenv("AUTO_RELAY", "1") == "1",
             auto_bind_team=os.getenv("AUTO_BIND_TEAM", "1") == "1",
+            selftest_daily=os.getenv("SELFTEST_DAILY", "").strip(),
+            verdict_wait=max(60, _int("VERDICT_WAIT", 180)),
             min_confidence=_float("MIN_CONFIDENCE", 0.6),
             deadline_margin=_float("DEADLINE_MARGIN", 45.0),
             discovery_minutes=_int("DISCOVERY_MINUTES", 30),

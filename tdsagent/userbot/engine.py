@@ -20,7 +20,10 @@ from typing import Protocol
 
 from .. import solvers
 from ..security import find_secrets, redact
-from .classify import FRAGMENT_LINE, Parsed, classify, is_open_status, is_rejection
+import datetime as dt
+
+from .classify import (FRAGMENT_LINE, IST, Parsed, classify, is_acceptance, is_open_status, is_rejection,
+                       parse_deadline, split_tasks)
 
 log = logging.getLogger("p2")
 GUESS_PREFIX = ("This is a numeric estimation/forecasting question. Build at least two simple independent models from the "
@@ -46,6 +49,7 @@ class Incoming:
     edited: bool = False
     forwarded: bool = False
     ts: float = 0.0               # message time (epoch), 0 if unknown
+    reply_to: int | None = None   # id of the message this one replies to (the bot's verdicts reply to the answer)
 
 
 class Gateway(Protocol):
@@ -62,9 +66,66 @@ class P2Engine:
         self._locks: dict[str, asyncio.Lock] = {}
         self._seen: set[tuple[int, int]] = set()     # (chat_id, msg_id): message ids are per chat
         self.teams: dict[int, str] = {}              # bound team groups: chat_id -> title
+        self._ours: set[tuple[int, int]] = set()     # (group, msg_id) we posted: a bot reply to one is OUR verdict
+        self._verdict: dict[int, dict] = {}          # chat (0 = bot DM) -> submission still waiting for a verdict
+        self._selftest_at = 0.0                      # when we last asked for /test_agent (0 = not waiting)
 
     async def say(self, text: str) -> None:
         await self.gw.notify(redact(text, self.agent._known_secrets())[:3500])
+
+    async def _post(self, text: str, chat: int | None = None, reply_to: int | None = None):
+        mid = await self.gw.send(text, reply_to=reply_to, chat=chat)
+        if chat is not None and isinstance(mid, int):
+            self._ours.add((chat, mid))
+            if len(self._ours) > 300:
+                self._ours = set(sorted(self._ours, key=lambda x: x[1])[-150:])
+        return mid
+
+    # ---- live health: verdicts, /test_agent, daily self-test -----------------------------
+    def _expect_verdict(self, chat: int | None, key: str, title: str, test: bool) -> None:
+        self._verdict[chat or 0] = {"key": key, "title": title, "t": self.now(), "test": test}
+
+    async def start_selftest(self, reason: str = "you asked") -> None:
+        self._selftest_at = self.now()
+        await self.gw.send("/test_agent")
+        await self.say(f"🧪 Live test started ({reason}): sent /test_agent to @{self.cfg.bot_username}. "
+                       f"I will solve the practice task and tell you the bot's verdict.")
+
+    async def _record_test(self, passed: bool, detail: str) -> None:
+        stamp = dt.datetime.fromtimestamp(self.now(), IST).strftime("%d %b %H:%M IST")
+        await self.db.p2_put("meta:selftest", title=f"{'PASSED' if passed else 'FAILED'} {stamp}", status="meta")
+        if passed:
+            await self.say(f"🧪✅ Live test PASSED ({detail}). The agent is online, solving and submitting. Sleep well.")
+        else:
+            await self.say(f"🧪❌ Live test FAILED: {detail}\nCheck the Railway logs, or send !selftest again.")
+
+    async def watchdog(self) -> None:
+        """Runs with every sweep: verdicts that never came, a test that got no task, the daily test, relay reminders."""
+        now = self.now()
+        for slot, v in list(self._verdict.items()):
+            if now - v["t"] >= self.cfg.verdict_wait:
+                self._verdict.pop(slot, None)
+                if v["test"]:
+                    await self._record_test(False, f"no verdict from the bot {int(now - v['t'])}s after submitting.")
+                else:
+                    await self.say(f"⚠️ No verdict from the bot yet for '{v['title']}' [{v['key']}]. Check it in Telegram.")
+        if self._selftest_at and now - self._selftest_at >= self.cfg.verdict_wait:
+            self._selftest_at = 0.0
+            await self._record_test(False, "the bot sent no practice task after /test_agent (bot down, or my "
+                                           "messages are not reaching it).")
+        await self._daily_selftest()
+        await self._relay_reminders()
+
+    async def _daily_selftest(self) -> None:
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", self.cfg.selftest_daily or "")
+        if not m or await self.db.get_flag("paused"):
+            return
+        now = dt.datetime.fromtimestamp(self.now(), IST)
+        today = int(now.strftime("%Y%m%d"))
+        due = now.replace(hour=int(m[1]) % 24, minute=int(m[2]) % 60, second=0, microsecond=0)
+        if now >= due and await self.db.get_flag("selftest_day") != today:
+            await self.db.set_flag("selftest_day", today)
+            await self.start_selftest(f"daily check at {self.cfg.selftest_daily} IST")
 
     # ---- team groups (bound by the owner) --------------------------------------------
     async def load_teams(self) -> None:
@@ -165,6 +226,10 @@ class P2Engine:
             await self._relay_scan(cid)                  # fragments teammates posted while we were offline
         if n:
             await self.say(f"🔁 Caught up {n} bot message(s) that arrived while I was not listening ({reason}).")
+        try:
+            await self.watchdog()
+        except Exception:
+            log.exception("watchdog failed")
         return n
 
     async def _sweep_chat(self, chat: int | None) -> int:
@@ -195,15 +260,35 @@ class P2Engine:
         if not self.is_team(m.chat_id):
             await self.note_menu(m.text)                 # remember "P2 group: <name>" for team discovery
         p = classify(m.text, m.buttons)
+        self._anchor(p, m)
         if p.kind == "task" and p.sub == "relay":
             return await self._relay(m, p)
         if p.kind == "task":
+            if p.command == "/test_agent":
+                self._selftest_at = 0.0                  # the practice task arrived: the bot heard us
+            parts = split_tasks(m.text) if p.command == "/answer" else [m.text]
+            if len(parts) > 1:                           # two questions in one message: each with its own slug
+                for t in parts:
+                    q = classify(t, m.buttons)
+                    self._anchor(q, m)
+                    if q.kind == "task" and q.slug:
+                        await self._task(m, q)
+                return
             return await self._task(m, p)
         if self.is_team(m.chat_id) and p.kind != "notice":
             return                                       # never click menus/buttons inside a team group
         if p.kind in ("menu", "open_prompt"):
             return await self._open_policy(m, p)
         await self._feedback(m)
+
+    @staticmethod
+    def _anchor(p: Parsed, m: Incoming) -> None:
+        """Deadlines are counted from when the BOT sent the message, not when we read it: a "within 10 minutes" task
+        caught up 30 minutes late is already expired, and "Deadline: 17 Dec" gets its year from the message date."""
+        if p.kind == "task" and m.ts:
+            d = parse_deadline(p.text, dt.datetime.fromtimestamp(m.ts, IST))
+            if d:
+                p.deadline = d
 
     async def _task(self, m: Incoming, p: Parsed) -> None:
         key = p.key(m.chat_id, m.msg_id)
@@ -241,6 +326,7 @@ class P2Engine:
                        or (p.sub in ("guess", "group") and not self.cfg.auto_guess)
                        or (p.sub == "general" and not self.cfg.auto_general)
                        or (team and not self.cfg.auto_team)  # answering in front of teammates: owner decides
+                       or p.sub == "agreement"                # Split-the-Marks style: never on our own, whatever the flags
                        or revised)                            # an EDITED question: owner decides (a resubmission costs one of the daily changes)
         where = f" in team group '{self.teams[m.chat_id]}'" if team else ""
         if needs_owner:
@@ -272,8 +358,9 @@ class P2Engine:
             return await self.say(f"🛑 Refused to send '{title}': it looked like a secret.")
         if chat is not None and not self.is_team(chat):
             return await self.say(f"🛑 Not sending '{title}': that group is no longer bound.")
-        await self.gw.send(text, reply_to=None if chat is not None else reply_to, chat=chat)
+        await self._post(text, chat=chat, reply_to=None if chat is not None else reply_to)
         await self.db.p2_put(key, status="submitted", answer=value)
+        self._expect_verdict(chat, key, title, command == "/test_agent")
         where = f" in team group '{self.teams[chat]}'" if chat is not None else ""
         await self.say(f"✅ Submitted '{title}' [{key}]{where}: {value} (confidence {conf:.2f})")
 
@@ -326,9 +413,11 @@ class P2Engine:
             return await self.say(f"✋ Agent Relay [{key}]: your fragment {n} is {v}. Share it in your team group yourself "
                                   f"(AUTO_RELAY is off or I am paused).")
         if not st.get("group_msg") and not st.get("opened"):
-            await self.gw.send(f"/open@{self.cfg.bot_username} {st['slug']}", chat=team)
+            await self._post(f"/open@{self.cfg.bot_username} {st['slug']}", chat=team)
             st["opened"] = True
-        await self.gw.send(f"Agent Relay: my fragment {n} is {v}", chat=team)    # plain message, NOT a reply
+        missing = self._missing(st)
+        ask = f" Please post yours here the same way ({', '.join(missing)})." if missing else ""
+        await self._post(f"Agent Relay: my fragment {n} is {v}.{ask}", chat=team)    # plain message, NOT a reply
         st["shared"] = True
         await self._relay_save(key, st)
         await self.say(f"📤 Agent Relay: shared your fragment {n} in '{self.teams.get(team, 'team group')}'.")
@@ -392,9 +481,35 @@ class P2Engine:
         if row["deadline"] and row["deadline"] < self.now():
             await self.db.p2_put(key, status="expired")
             return await self.say(f"⌛ Agent Relay [{key}]: deadline passed before all fragments arrived.")
-        await self.gw.send(f"/answer@{self.cfg.bot_username} {st['slug']} {answer}", chat=team)
+        await self._post(f"/answer@{self.cfg.bot_username} {st['slug']} {answer}", chat=team)
         await self.db.p2_put(key, status="submitted", answer=answer)
-        await self.say(f"✅ Agent Relay submitted in '{self.teams.get(team, 'team group')}': {answer}")
+        self._expect_verdict(team, key, "Agent Relay", False)
+        await self.say(f"✅ Agent Relay submitted in '{self.teams.get(team, 'team group')}': {answer}\n"
+                       f"Your teammates can see it there too; all three must submit before the deadline.")
+
+    @staticmethod
+    def _missing(st: dict) -> list[str]:
+        return [str(i) for i in range(1, st["parts"] + 1) if str(i) not in st["frags"]]
+
+    async def _relay_reminders(self) -> None:
+        """Once per relay, when under an hour is left and fragments are still missing: one nudge in the group."""
+        for row in await self.db.p2_list("collecting", 5):
+            if row["sub"] != "relay" or not row["deadline"] or not self.is_team(row["chat_id"] or 0):
+                continue
+            left = row["deadline"] - self.now()
+            if not 0 < left <= 3600:
+                continue
+            _, st = await self._relay_load(row["key"])
+            if not st or st.get("reminded") or not st.get("shared") or not self.cfg.auto_relay:
+                continue
+            missing = self._missing(st)
+            if not missing or await self.db.get_flag("paused"):
+                continue
+            await self._post(f"Agent Relay {st['slug']}: still waiting for fragment(s) {', '.join(missing)}; "
+                             f"about {int(left // 60)} min left. Post them as 'my fragment N is XXXX'.", chat=row["chat_id"])
+            st["reminded"] = True
+            await self._relay_save(row["key"], st)
+            await self.say(f"⏰ Agent Relay [{row['key']}]: reminded the group; still missing {', '.join(missing)}.")
 
     # ---- menus / open prompts -----------------------------------------------------
     async def _open_policy(self, m: Incoming, p: Parsed) -> None:
@@ -415,7 +530,23 @@ class P2Engine:
                 await self.say(f"📂 Opened '{title}'")
 
     async def _feedback(self, m: Incoming) -> None:
-        if not is_rejection(m.text):
+        team = self.is_team(m.chat_id)
+        if team and (m.chat_id, m.reply_to) not in self._ours:
+            return                         # in the group the bot also answers teammates: only a reply to OUR post is ours
+        bad, good = is_rejection(m.text), is_acceptance(m.text)
+        pend = self._verdict.get(m.chat_id if team else 0)
+        if pend and (bad or good):
+            self._verdict.pop(m.chat_id if team else 0, None)
+            secs = int(self.now() - pend["t"])
+            if pend["test"]:
+                return await self._record_test(good, f"bot said: {' '.join(m.text.split())[:160]} ({secs}s)"
+                                               if good else f"the bot replied: {m.text[:300]}")
+            if good:
+                return await self.say(f"✔️ Bot accepted '{pend['title']}' [{pend['key']}] ({secs}s).")
+            return await self.say(f"❌ Bot feedback on '{pend['title']}' [{pend['key']}]: {m.text[:300]}\n"
+                                  f"I will not resubmit automatically (answer changes are limited). "
+                                  f"`!retry {pend['key']}` to try again.")
+        if not bad:
             return
         for q in await self.db.p2_list("submitted", 15):
             slug = q["key"].split(":", 1)[-1] if q["key"].startswith(("slug:", "relay:")) else None
@@ -429,12 +560,16 @@ class P2Engine:
         cmd, arg = cmd.lower(), arg.strip()
         if cmd == "!help":
             return await self.say("!status !stop !resume !list !send <key> !skip <key> !retry <key> !selftest !games !teams "
-                                  "!unbindteam <id>\nIn your team group: type !bindteam (or !unbindteam) once.")
+                                  "!unbindteam <id>\n!selftest (or /test_agent sent to the bot yourself) = live test: "
+                                  "I solve the practice task and report 🧪✅ PASSED or 🧪❌ FAILED.\n"
+                                  "In your team group: type !bindteam (or !unbindteam) once.")
         if cmd == "!status":
             aw = len(await self.db.p2_list("awaiting_owner")); sub = len(await self.db.p2_list("submitted"))
             paused = "PAUSED" if await self.db.get_flag("paused") else "running"
+            last = ((await self.db.p2_get("meta:selftest")) or {}).get("title") or "never (send !selftest)"
+            daily = f", daily at {self.cfg.selftest_daily} IST" if self.cfg.selftest_daily else ""
             return await self.say(f"Status: {paused}. Submitted: {sub}. Awaiting you: {aw}. Team groups: {len(self.teams)}. "
-                                  f"Providers: {self.agent.llm.health()}")
+                                  f"Last live test: {last}{daily}. Providers: {self.agent.llm.health()}")
         if cmd == "!teams":
             return await self.say("\n".join(f"{cid}: {t}" for cid, t in self.teams.items())
                                   or "No team group bound. Type !bindteam inside your P2 team group.")
@@ -450,7 +585,7 @@ class P2Engine:
             rows = await self.db.p2_list("awaiting_owner")
             return await self.say("\n".join(f"{r['key']}: {r['title']} -> {r['draft']}" for r in rows) or "Nothing waiting.")
         if cmd == "!selftest":
-            await self.gw.send("/test_agent"); return await self.say("Sent /test_agent; waiting for the practice task.")
+            return await self.start_selftest()
         if cmd == "!games":
             await self.gw.send("/games"); return
         q = await self.db.p2_get(arg) if arg else None

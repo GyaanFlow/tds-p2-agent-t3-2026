@@ -69,7 +69,8 @@ def test_relay_shares_fragment_collects_teammates_and_submits(tmp_path):
         await eng.bind_team(TEAM, "Team Falcon")
         await eng.on_message(Incoming(BOT_DM, 10, RELAY_DM, ["Open Agent Relay"]))
         assert gw.sent[0] == ("/open@tdsiitmbot relay-d7d8c9650f", None, TEAM)       # nobody opened it in the group yet
-        assert gw.sent[1] == ("Agent Relay: my fragment 3 is CCCCCC333333", None, TEAM)  # plain post, never a reply
+        assert gw.sent[1] == ("Agent Relay: my fragment 3 is CCCCCC333333. Please post yours here the same way (1, 2).",
+                              None, TEAM)                                            # plain post, never a reply
         await eng.on_team_text(TEAM, "Agent Relay: my fragment 1 is aaaaaa111111. Please share yours")
         assert len(gw.sent) == 2                                                     # still waiting for fragment 2
         await eng.on_team_text(TEAM, "fragment 2: BBBBBB222222")

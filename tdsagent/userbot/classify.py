@@ -22,7 +22,11 @@ _DEADLINE = re.compile(r"Deadline:\s*(\d{1,2})\s+([A-Za-z]{3,9}),?\s+(\d{1,2}):(
 _MARKS = re.compile(r"\(?\b(\d+(?:\.\d+)?)\s+marks?\b\)?", re.I)
 _WITHIN = re.compile(r"within\s+(\d+)\s+minutes?", re.I)
 _DONE = ("graded", "completed", "attempted", "closed", "submissions are closed", "frozen")
-_REJECT = re.compile(r"\b(incorrect|wrong|not (?:one|a valid)|invalid|unchanged|try again|rejected|expected)\b", re.I)
+_REJECT = re.compile(r"\b(incorrect|wrong|not (?:one|a valid|correct)|invalid|unchanged|try again|rejected|expected|"
+                     r"retry)\b|❌", re.I)
+_ACCEPT = re.compile(r"\b(correct|passed|accepted|well done|success(?:ful)?|answer recorded)\b|✅", re.I)
+_AGREEMENT = re.compile(r"split the marks|must (?:all )?agree|agree on (?:a|the|one)|same split", re.I)
+_INSTRUCTION_LINE = re.compile(r"reply to this message|deadline|within \d+ minutes|replace hash", re.I)
 _MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 
 
@@ -106,6 +110,8 @@ def classify(text: str, buttons: Optional[list] = None) -> Parsed:
             p.parts = fm[1].count("-") + 1 if fm else 3
             if not p.title or p.title.lower().startswith("each of"):
                 p.title = "Agent Relay"
+        elif _AGREEMENT.search(text):                 # the trio must agree: one change can undo a valid split
+            p.sub = "agreement"
         elif solvers.try_solve(text) and solvers.try_solve(text)[0] == "gitblob":
             p.sub = "gitblob"
         elif "guess" in low:
@@ -124,3 +130,28 @@ def classify(text: str, buttons: Optional[list] = None) -> Parsed:
 
 def is_rejection(text: str) -> bool:
     return bool(_REJECT.search(text or ""))
+
+
+def is_acceptance(text: str) -> bool:
+    return bool(_ACCEPT.search(text or "")) and not is_rejection(text)
+
+
+def split_tasks(text: str) -> list[str]:
+    """One message carrying several questions (distinct /answer slugs) -> one text per question. Each part keeps
+    the message's instruction lines (deadline, 'reply to this message') so it classifies as a task on its own."""
+    firsts, seen = [], set()
+    for a in _ANSWER.finditer(text or ""):
+        if a[1].lower() not in seen:
+            seen.add(a[1].lower())
+            firsts.append(a)
+    if len(firsts) < 2:
+        return [text]
+    shared = "\n".join(l for l in text.splitlines() if _INSTRUCTION_LINE.search(l) and not _ANSWER.search(l))
+    parts, start = [], 0
+    for a in firsts:
+        end = text.find("\n", a.end())
+        end = len(text) if end < 0 else end
+        seg = text[start:end].strip()
+        parts.append(seg if _INSTRUCTION_LINE.search(seg) else f"{seg}\n{shared}".strip())
+        start = end
+    return parts

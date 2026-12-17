@@ -67,6 +67,7 @@ class FakeGW:
 
     async def send(self, text, reply_to=None, chat=None):
         self.sent.append((text, reply_to) if chat is None else (text, reply_to, chat))
+        return 1000 + len(self.sent)              # Telegram returns the new message id
 
     async def click(self, msg_id, text):
         self.clicked.append((msg_id, text)); return True

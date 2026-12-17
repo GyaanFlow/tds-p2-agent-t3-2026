@@ -40,7 +40,19 @@ python -m tdsagent.userbot run       # then deploy the same command on a VM/cont
   is …" in the team group (a plain message, never a reply: a reply to the bot counts as an answer), collects teammates'
   fragment lines, and submits `/answer@tdsiitmbot <slug> 1st-2nd-3rd` in the group once all parts are in. Typos that a
   teammate corrects are handled (latest post wins); a post claiming *your* number, the wrong length or another group is
-  ignored. `AUTO_RELAY=0` makes both steps drafts.
+  ignored. `AUTO_RELAY=0` makes both steps drafts. If fragments are still missing with under an hour left, it posts
+  one reminder in the group.
+- **Live test before you sleep**: send `!selftest` in Saved Messages (or `/test_agent` to @tdsiitmbot from your phone).
+  The agent solves the practice task, submits it and reports **🧪✅ Live test PASSED** with the bot's verdict, or
+  **🧪❌ FAILED** with the reason (no practice task arrived, wrong answer, or no verdict within `VERDICT_WAIT`).
+  `SELFTEST_DAILY=23:00` repeats it every day at that time (IST); `!status` shows the last result.
+- **Verdicts**: after every submission it reports the bot's verdict (✔️ accepted / ❌ rejected, never resubmitting on
+  its own). In the team group only a bot reply to the agent's own post counts, so a teammate's "Incorrect" is not
+  mistaken for yours.
+- **Safety extras**: agreement games such as *Split the Marks* are always drafts, whatever the AUTO_* flags say; a
+  message with two questions is answered per slug; "within N minutes" deadlines count from when the bot sent the
+  message, so a task caught up late is not answered after it closed; Telegram flood waits are retried once and the
+  connection is retried forever.
 - **What is read in the team group**: @tdsiitmbot's messages, and teammates' messages matched ONLY against the fragment
   pattern while a relay is open (never stored, logged or sent to an LLM). Other team tasks are answered as drafts
   (`!send <key>`); `AUTO_TEAM=1` sends directly. No other group is ever read.

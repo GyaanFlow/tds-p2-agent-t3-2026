@@ -36,7 +36,10 @@ class TelethonGateway:
         from telethon import TelegramClient   # lazy
         os.makedirs(os.path.dirname(cfg.tg_session) or ".", exist_ok=True)
         self.cfg = cfg
-        self.client = TelegramClient(cfg.tg_session, cfg.tg_api_id, cfg.tg_api_hash)
+        # never give up reconnecting (default is 5 tries, then the process would sit offline all night);
+        # short flood waits are slept through by Telethon, longer ones are handled in send()
+        self.client = TelegramClient(cfg.tg_session, cfg.tg_api_id, cfg.tg_api_hash,
+                                     connection_retries=-1, retry_delay=5, flood_sleep_threshold=120)
         self.bot = None
         self.status = None
         self._last_games = 0.0
@@ -51,7 +54,18 @@ class TelethonGateway:
 
     # Gateway protocol ----------------------------------------------------------------------
     async def send(self, text, reply_to=None, chat=None):
-        await self.client.send_message(chat if chat is not None else self.bot, text, reply_to=reply_to)
+        """Returns the sent message id. One retry after a Telegram flood wait of up to 5 minutes."""
+        from telethon.errors import FloodWaitError
+        peer = chat if chat is not None else self.bot
+        for attempt in (1, 2):
+            try:
+                msg = await self.client.send_message(peer, text, reply_to=reply_to)
+                return getattr(msg, "id", None)
+            except FloodWaitError as e:
+                if attempt == 2 or e.seconds > 300:
+                    raise
+                log.warning("flood wait %ss before sending; retrying once", e.seconds)
+                await asyncio.sleep(e.seconds + 1)
 
     async def click(self, msg_id, button_text):
         msg = await self.client.get_messages(self.bot, ids=msg_id)
@@ -75,7 +89,8 @@ class TelethonGateway:
     def _conv(m, edited=False):
         btns = [b.text for row in (m.buttons or []) for b in row]
         ts = m.date.timestamp() if getattr(m, "date", None) else 0.0
-        return Incoming(m.chat_id, m.id, m.raw_text or "", btns, edited, bool(m.fwd_from), ts)
+        return Incoming(m.chat_id, m.id, m.raw_text or "", btns, edited, bool(m.fwd_from), ts,
+                        getattr(m, "reply_to_msg_id", None))
 
     async def recent(self, limit: int, chat=None) -> list:
         if chat is None:
@@ -192,7 +207,8 @@ async def run(cfg, db, agent) -> None:
     if not engine.teams:
         await engine.discover_from_common(await gw.common_groups())
     gw.wire(engine)
-    await gw.notify("🟢 TDS P2 agent online. Commands: !help !status !stop !resume !list !send <key> !skip <key> !selftest")
+    await gw.notify("🟢 TDS P2 agent online. Commands: !help !status !stop !resume !list !send <key> !skip <key> !selftest\n"
+                    "Before you sleep: send !selftest here (or /test_agent to the bot) and wait for 🧪✅ Live test PASSED.")
     task = asyncio.create_task(gw.discovery_loop(engine))
     stask = asyncio.create_task(gw.sweep_loop(engine))
     try:
