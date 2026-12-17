@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS p2(
 CREATE TABLE IF NOT EXISTS gh_repos(full_name TEXT PRIMARY KEY, created REAL);
 CREATE TABLE IF NOT EXISTS offsets(k TEXT PRIMARY KEY, v INTEGER);
 CREATE TABLE IF NOT EXISTS team_chats(chat_id INTEGER PRIMARY KEY, title TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS p2_events(ts REAL, key TEXT, kind TEXT, detail TEXT);
 """
 
 
@@ -249,6 +250,20 @@ class DB:
         rows = await self.run("SELECT status, COUNT(*) AS n FROM p2 WHERE status NOT IN ('meta','opened') "
                               "GROUP BY status", (), many=True)
         return {r["status"]: r["n"] for r in rows or []}
+
+    async def p2_event(self, key: str, kind: str, detail: str = "") -> None:
+        """Decision log for the status page: what the agent decided and why (no task texts, no secrets)."""
+        await self.run("INSERT INTO p2_events VALUES(?,?,?,?)", (time.time(), key, kind, detail[:300]))
+        if int(time.time()) % 50 == 0:                   # keep it bounded without a separate job
+            await self.run("DELETE FROM p2_events WHERE rowid NOT IN (SELECT rowid FROM p2_events ORDER BY ts DESC LIMIT 2000)", ())
+
+    async def p2_events(self, limit: int = 30, since: float = 0.0):
+        return await self.run("SELECT ts, key, kind, detail FROM p2_events WHERE ts>=? ORDER BY ts DESC LIMIT ?",
+                              (since, limit), many=True) or []
+
+    async def p2_event_counts(self, since: float) -> dict:
+        rows = await self.run("SELECT kind, COUNT(*) AS n FROM p2_events WHERE ts>=? GROUP BY kind", (since,), many=True)
+        return {r["kind"]: r["n"] for r in rows or []}
 
     async def get_flag(self, name: str) -> int:
         r = await self.run("SELECT v FROM offsets WHERE k=?", ("flag:" + name,), one=True)

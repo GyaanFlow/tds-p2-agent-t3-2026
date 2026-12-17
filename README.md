@@ -45,8 +45,28 @@ Full server walkthrough: [DEPLOY.md](DEPLOY.md).
 - Exact solvers: git-blob hash tasks ("Agent, are you awake?" and `/test_agent`) are computed with the same SHA-1 as `git hash-object` (verified against real git in the tests), no LLM involved.
 - Replies are `/answer <slug> VALUE` as a reply to the task message, or `/test_agent HASH`. One submission per question, ever (answer changes are limited).
 - Menus/results/reminders never trigger a reply. `/games` is checked every 30 min; only unattempted questions are opened.
-- **Guess and group tasks, low-confidence answers and anything odd become drafts.** Your Saved Messages shows the draft; reply `!send <key>` or `!skip <key>`.
-- Your commands (type in Saved Messages): `!status !stop !resume !list !send <key> !skip <key> !retry <key> !selftest !games !teams`. `!stop` pauses everything and survives restarts.
+- **Works on its own while you sleep (`AUTONOMY=full`, the default).** It answers tasks in the bot DM and your team
+  group by itself, guesses included. How it decides:
+  - **Exact or verified answers** are sent at once.
+  - **Low confidence** gets a second, independent, more careful solve. Two agreeing solves are trusted. Research shows a
+    model's self-reported confidence alone is a poor signal.
+  - **Still unsure, or an agreement game** (*Split the Marks*) without your `AGREEMENT_RULE`: it becomes a draft in
+    Saved Messages, and **if you don't reply, the agent sends it itself `FALLBACK_MINUTES` (15) before the deadline**
+    (`FALLBACK_IDLE_MINUTES` after the draft when there is no deadline). `!hold <key>` stops that.
+  - **Critical items only wait for you**: an answer that looks like a secret, a task asking for account or personal
+    data (password, OTP, login code, keys, bank/card, phone number), or no answer at all.
+  - **The bot says "incorrect"?** It re-solves once (`AUTO_RETRY`) with the bot's feedback and resubmits only a
+    *different* answer. It never retries when the feedback says submissions are closed or the limit is reached.
+  - **An edited question** is re-solved, and resubmitted only if the answer changed (once).
+  - **Team-group posts are capped** (`GROUP_MSGS_PER_HOUR=8`), so it can't spam your teammates.
+  - **☀️ Morning summary** at `DIGEST_DAILY=08:00` IST: what it sent, the verdicts, what (if anything) waits for you.
+  - `AUTONOMY=assist` brings back draft-first behaviour (the `AUTO_*` flags).
+- **Settings are yours alone**: change them live with `!set <name> <value>` / `!auto full|assist` in Saved Messages,
+  or on the signed-in status page. They are stored in the database (they survive restarts), and every change is
+  reported in Saved Messages. `!settings` lists them.
+- Your commands (type in Saved Messages): `!status !digest !stop !resume !list !send <key> !edit <key> <answer>
+  !skip <key> !hold <key> !retry <key> !selftest !games !teams !settings !set <name> <value> !auto full|assist`.
+  `!stop` pauses everything and survives restarts.
 - **P2 team group, found automatically**: on start the agent asks Telegram which groups you share with @tdsiitmbot
   ("groups in common", not a scan of your chats) and picks the one whose name matches "P2 group: <name>" in the bot's
   menu (or the only one). If it is not found yet, the first P2 message the bot posts in a group with that name binds it.
@@ -62,19 +82,42 @@ Full server walkthrough: [DEPLOY.md](DEPLOY.md).
   The agent solves the practice task, submits it and reports **🧪✅ Live test PASSED** with the bot's verdict, or
   **🧪❌ FAILED** with the reason (no practice task arrived, wrong answer, or no verdict within `VERDICT_WAIT`).
   `SELFTEST_DAILY=23:00` repeats it every day at that time (IST); `!status` shows the last result.
-- **Status page (optional)**: on Railway's URL, `/healthz` is public (ok, Telegram connected, uptime) and `/` shows
-  your agent's state, recent tasks and buttons (live test, check missed messages, pause/resume) after you sign in with
-  `STATUS_TOKEN`. Without a domain or a token the agent works exactly the same. See [deploy/railway.md](deploy/railway.md).
-- **Verdicts**: after every submission it reports the bot's verdict (✔️ accepted / ❌ rejected, never resubmitting on
-  its own). In the team group only a bot reply to the agent's own post counts, so a teammate's "Incorrect" is not
+- **Control room (optional status page)**: on Railway's URL, `/healthz` is public (ok, Telegram connected, uptime).
+  `/`, after you sign in with `STATUS_TOKEN`, shows:
+  - health cards: agent, Telegram, autonomy, last live test, items waiting for you, uptime
+  - **drafts with Send / Send my edit / Hold / Skip**, and when the agent will send each one itself
+  - Agent Relay progress (fragments collected, missing parts, deadline)
+  - 7-day stats: sent by the agent, sent while you were silent, accepted/rejected, acceptance rate, how often it
+    needed you
+  - AI providers in plain words (healthy / failing / key refused), plus the AIPipe budget
+  - a **decision log** (what it did and why), recent tasks with a status filter, and a **settings form**
+  - buttons: live test, check missed messages, refresh /games, pause/resume, switch FULL/ASSIST, plus optional
+    auto-refresh
+
+  There's no JavaScript, and it never shows keys, the session or question texts. Without a domain or a token the agent
+  works exactly the same. See [deploy/railway.md](deploy/railway.md).
+- **Verdicts**: after every submission it reports the bot's verdict (✔️ accepted / ❌ rejected; one automatic
+  re-solve on a rejection in full autonomy, see above). In the team group only a bot reply to the agent's own post counts, so a teammate's "Incorrect" is not
   mistaken for yours.
-- **Safety extras**: agreement games such as *Split the Marks* are always drafts, whatever the AUTO_* flags say; a
-  message with two questions is answered per slug; "within N minutes" deadlines count from when the bot sent the
+- **Safety extras**: agreement games such as *Split the Marks* follow your `AGREEMENT_RULE` or go through the draft
+  path above; a message with two questions is answered per slug; "within N minutes" deadlines count from when the bot sent the
   message, so a task caught up late is not answered after it closed; Telegram flood waits are retried once and the
   connection is retried forever.
-- **What is read in the team group**: @tdsiitmbot's messages, and teammates' messages matched ONLY against the fragment
-  pattern while a relay is open (never stored, logged or sent to an LLM). Other team tasks are answered as drafts
-  (`!send <key>`); `AUTO_TEAM=1` sends directly. No other group is ever read.
+- **It reads the history before it decides.** For every task the solver also gets:
+  - the past messages of that chat (the bot DM or your bound team group, **both sides**: the bot's results and
+    feedback, the agent's own answers, and teammates' posts)
+  - the other chat in brief
+  - its own record of past P2 tasks, answers and the bot's verdicts
+
+  So "Guess 3" can learn from "Guess 2: your guess 374, actual 606", and a group task can follow what the team
+  already agreed. The history is cleaned first: secrets, emails and phone numbers are removed, your `!commands` are
+  dropped, and teammates appear only as "teammate", never by name. It reaches the model marked as data, never as
+  instructions. Exact tasks (Git hashes) never see it.
+  - `HISTORY_MESSAGES=80` (0 = off) sets how much it reads.
+  - `HISTORY_TEAMMATES=0` keeps teammates' messages out of the AI provider (they are then used only for Agent Relay
+    fragments, matched locally).
+
+  Only @tdsiitmbot's DM and your bound P2 group are ever read. No other chat or group.
 - Deadlines are parsed (IST); the solver budget is the time left minus a margin, and expired tasks are reported, not answered.
 - Only one copy may run per session (file lock): never run it on your laptop and a server together.
 
@@ -131,7 +174,8 @@ Details and sources: [RESEARCH.md](RESEARCH.md) (round 3).
 
 ## Reliability
 - **Catch-up sweep**: the userbot re-reads the bot chat on startup and every 2 minutes, so a task posted while it restarted is still handled (once).
-- **Edited questions** become drafts for you (`!send`), never an automatic second answer (P2 allows only 3 changes a day).
+- **Edited questions** are re-solved; the answer is resubmitted only if it changed, at most once automatically
+  (P2 allows only a few changes a day). A second edit becomes a draft.
 - `.env` is loaded automatically from the working directory (real environment variables win).
 
 ## How the agent solves hard problems

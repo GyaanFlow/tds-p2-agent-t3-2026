@@ -121,6 +121,18 @@ class TelethonGateway:
         msgs = await self.client.get_messages(chat, limit=limit, from_user=self.bot)   # bot's messages only
         return [self._conv(m) for m in msgs if m is not None and not m.out and m.sender_id == self.bot.id]
 
+    async def history(self, chat, limit: int) -> list:
+        """Both sides of the bot DM (chat=None) or of a BOUND team group, newest first, as (role, text, ts, msg_id).
+        role: "bot" (@tdsiitmbot), "me" (your account/agent) or "teammate". No names or user ids are returned."""
+        msgs = await self.client.get_messages(self.bot if chat is None else chat, limit=limit)
+        out = []
+        for m in msgs:
+            if m is None or not (m.raw_text or "").strip():
+                continue
+            role = "me" if m.out else "bot" if m.sender_id == self.bot.id else "teammate"
+            out.append((role, m.raw_text, m.date.timestamp() if getattr(m, "date", None) else 0.0, m.id))
+        return out
+
     async def team_texts(self, chat, limit: int) -> list:
         """Recent non-bot message texts in a BOUND team group, newest first (Agent Relay fragment catch-up)."""
         msgs = await self.client.get_messages(chat, limit=limit)
@@ -229,6 +241,7 @@ async def run(cfg, db, agent) -> None:
         lock.close()
         raise
     engine = P2Engine(cfg, db, agent, gw)
+    await engine.load_settings()
     await engine.load_teams()
     if not engine.teams:
         await engine.discover_from_common(await gw.common_groups())

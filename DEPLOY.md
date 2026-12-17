@@ -127,6 +127,14 @@ Railway redeploys by itself after every variable change.
 
 That's it. You can turn your PC off.
 
+**What the agent does on its own (default `AUTONOMY=full`):** it answers tasks in the bot DM and your team group by
+itself. Low confidence gets a second check. Anything still uncertain becomes a draft in Saved Messages, and if you
+don't reply, **the agent sends it itself 15 minutes before the deadline**. Only critical items wait for you: answers
+that look like a secret, or tasks asking for passwords, codes, keys, bank details or your phone number. Every
+morning at 08:00 IST you get a summary. Before each decision it reads the chat's history (the bot's past results
+and feedback, the team's agreements; cleaned of secrets, emails and phone numbers). Prefer to approve everything
+yourself? Send `!auto assist`.
+
 ## Optional: a status page in your browser
 1. Railway -> service -> **Settings -> Networking -> Generate Domain** (port **8080**).
 2. Make a long random token on your PC, then copy it with your mouse:
@@ -135,16 +143,29 @@ That's it. You can turn your PC off.
    ```
    Add it in Railway Variables as `STATUS_TOKEN`.
 3. `https://YOUR-APP.up.railway.app/healthz` is public and shows only `ok`, whether Telegram is connected, and uptime.
-   `https://YOUR-APP.up.railway.app/` asks for the token, then shows the state, recent tasks and buttons (live test,
-   check missed messages, pause/resume). It never shows keys, the session or your phone number.
+   `https://YOUR-APP.up.railway.app/` asks for the token, then opens the control room:
+   - health cards
+   - drafts with **Send / Send my edit / Hold / Skip**
+   - Agent Relay progress
+   - 7-day stats and a decision log (what the agent did and why)
+   - recent tasks and a settings form
+   - buttons: live test, check missed messages, refresh /games, pause/resume, FULL/ASSIST
+
+   It never shows keys, the session or your phone number. Anyone with the token can control the agent, so keep it
+   as private as a password.
 
 ## Everyday use (type in Saved Messages)
 | Command | What it does |
 |---|---|
-| `!status` | is it running, last live test, AI providers, AIPipe budget |
+| `!status` | is it running, autonomy mode, last live test, AI providers, AIPipe budget |
+| `!digest` | what the agent did in the last 24 h (also sent every morning at `DIGEST_DAILY`) |
 | `!selftest` | full live test with the real bot |
 | `!stop` / `!resume` | pause / continue everything (survives restarts) |
-| `!list`, `!send <key>`, `!skip <key>` | see drafts, send one, drop one |
+| `!list`, `!send <key>`, `!skip <key>` | see drafts (and when the agent sends each one itself), send one, drop one |
+| `!edit <key> <answer>` | send YOUR answer instead of the draft |
+| `!hold <key>` | the agent must not send this draft on its own |
+| `!settings`, `!set <name> <value>` | see / change settings live (e.g. `!set fallback_minutes 30`) |
+| `!auto full` / `!auto assist` | act alone (default) / drafts first |
 | `!teams`, `!bindteam` | show the P2 team group / bind it (type `!bindteam` *inside* the right group) |
 
 ## Updating the agent later

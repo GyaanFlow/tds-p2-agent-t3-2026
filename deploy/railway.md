@@ -54,6 +54,12 @@ The agent does not need a URL. If you want one: **Settings -> Networking -> Gene
 - Scripts: `curl -H "Authorization: Bearer $TOKEN" https://<your-app>.up.railway.app/api/status`,
   and `curl -X POST -H "Authorization: Bearer $TOKEN" .../api/selftest`.
 - Never shown: keys, tokens, the session, phone number, question texts. No token set = only `/healthz` exists.
+- The signed-in page is also the control room: drafts (Send / Send my edit / Hold / Skip), settings (autonomy,
+  fallback timing, history, ...), decision log and 7-day stats. Anyone with `STATUS_TOKEN` can control the agent:
+  keep it as private as a password.
+- Optional variables (defaults are fine): `AUTONOMY=full|assist`, `FALLBACK_MINUTES=15`, `AUTO_RETRY=1`,
+  `DIGEST_DAILY=08:00`, `HISTORY_MESSAGES=80`, `HISTORY_TEAMMATES=1`, `AGREEMENT_RULE=...`. All of them can also be
+  changed live with `!set` in Saved Messages or on the status page.
 - Before you log in (the "No Telegram session yet" phase) the URL answers 502: nothing runs yet.
 
 ## Rules that keep this safe

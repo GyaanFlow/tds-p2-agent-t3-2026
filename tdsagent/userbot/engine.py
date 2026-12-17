@@ -4,8 +4,13 @@ Safety model (default-deny):
   * only messages from @tdsiitmbot reach it (the gateway enforces sender, non-outgoing, non-forwarded)
   * only a message with an explicit submission instruction is a task; menus/notices never trigger a reply
   * one submission per question key (the bot allows few answer changes/day), crash-safe state in SQLite
-  * guess/group tasks and low-confidence answers become DRAFTS: you confirm with `!send <key>` (Saved Messages)
-  * team groups: only a group YOU bound with `!bindteam`, only messages from @tdsiitmbot there, drafts by default
+  * AUTONOMY=full (default): it decides and submits by itself in the bot DM and the bound team group. Only CRITICAL
+    items wait for you (a secret in the answer, a task asking for account/personal data, no answer at all). Other
+    uncertain answers become drafts that the agent sends itself before the deadline if you stay silent.
+    A low-confidence answer gets a second independent solve; a rejected answer is re-solved once with the bot's
+    feedback. AUTONOMY=assist keeps the older draft-first behaviour (AUTO_* flags).
+  * settings change only by you: Saved Messages (!set) or the signed-in status page
+  * team groups: only a group bound to you (auto-found or `!bindteam`), only @tdsiitmbot's messages, capped posts/hour
   * nothing is ever posted anywhere except the task bot, your bound team groups (and your own Saved Messages)
   * secrets are scanned before anything is sent"""
 from __future__ import annotations
@@ -34,6 +39,84 @@ GUESS_PREFIX = ("This is a numeric estimation/forecasting question. Build at lea
                 "requested format. Question:\n\n")
 
 _EDIT_TAIL = re.compile(r"\s*\|?\s*edited\s*$", re.I)
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# phone numbers only (international "+CC ..." or an Indian mobile), not ordinary long numbers in task data
+_PHONE = re.compile(r"(?<![\w.])(?:\+\d{1,3}[\s-]?\d[\d\s-]{6,}\d|[6-9]\d{4}[\s-]\d{5})(?![\w.])")
+# a task that asks for account or personal data is never answered by the agent on its own
+_SENSITIVE = (r"passwords?|passcode|otp|one[- ]time (?:code|password)|verification code|login code|2fa code|"
+              r"api[ _-]?keys?|secret key|session string|private key|seed phrase|recovery phrase|credit card|"
+              r"debit card|card number|cvv|bank account|upi(?: id| pin)?|aadhaa?r|pan (?:card|number)|"
+              r"phone number|mobile number|home address")
+# a task that asks YOU to hand over account or personal data is never answered by the agent on its own. A data task
+# that merely mentions phone numbers or API keys ("count the valid phone numbers") is a normal task.
+CRITICAL_ASK = re.compile(r"\b(?:send|share|give|tell|enter|reply with|provide|post|type|submit|paste)\b[^.\n]{0,40}?"
+                          r"\b(?:your|my|own)\b[^.\n]{0,25}?\b(?:" + _SENSITIVE + r")\b", re.I)
+# bot feedback after which a retry cannot help (or would waste a limited answer change)
+_FINAL = re.compile(r"already (?:answered|submitted|recorded)|no (?:more )?(?:answer )?changes|limit|closed|"
+                    r"deadline (?:has )?passed|expired|too late|not accepting", re.I)
+
+# settings you may change at runtime (Saved Messages `!set name value`, or the status page). Stored in the DB.
+EDITABLE = {
+    "autonomy": ("choice", ("full", "assist"), "full = decide and submit alone; assist = drafts first"),
+    "auto_general": ("bool", None, "assist mode: auto-submit general tasks"),
+    "auto_guess": ("bool", None, "assist mode: auto-submit guess/group tasks"),
+    "auto_team": ("bool", None, "assist mode: auto-submit in the team group"),
+    "auto_relay": ("bool", None, "Agent Relay: share fragment and submit"),
+    "auto_open": ("bool", None, "open new questions from /games"),
+    "self_check": ("bool", None, "second solve when confidence is low"),
+    "min_confidence": ("float", (0.0, 1.0), "below this an answer becomes a draft"),
+    "fallback_minutes": ("float", (1.0, 720.0), "send unanswered drafts this many min before the deadline"),
+    "fallback_idle_minutes": ("float", (5.0, 1440.0), "send unanswered drafts without a deadline after this"),
+    "auto_retry": ("int", (0, 3), "re-solves after the bot rejects an answer"),
+    "group_msgs_per_hour": ("int", (1, 60), "max agent posts per team group per hour"),
+    "selftest_daily": ("hhmm", None, "daily live test time IST (HH:MM, empty = off)"),
+    "digest_daily": ("hhmm", None, "morning summary time IST (HH:MM, empty = off)"),
+    "agreement_rule": ("text", 200, "your rule for agreement games, e.g. always pick 0.5"),
+    "history_messages": ("int", (0, 200), "past chat messages the solver reads for context (0 = off)"),
+    "history_teammates": ("bool", None, "include teammates' group messages (anonymised) in that context"),
+}
+
+
+def _norm(v) -> str:
+    return " ".join(str(v or "").split()).strip().lower()
+
+
+def parse_setting(name: str, raw) -> object:
+    """Validate a runtime setting; raises ValueError with a readable reason."""
+    if name not in EDITABLE:
+        raise ValueError(f"unknown setting '{name}'")
+    kind, rng, _ = EDITABLE[name]
+    raw = raw.strip() if isinstance(raw, str) else raw
+    if kind == "bool":
+        if isinstance(raw, bool):
+            return raw
+        if str(raw).lower() in ("1", "on", "true", "yes"):
+            return True
+        if str(raw).lower() in ("0", "off", "false", "no", ""):
+            return False
+        raise ValueError("use on/off")
+    if kind == "choice":
+        if str(raw).lower() not in rng:
+            raise ValueError("use " + " or ".join(rng))
+        return str(raw).lower()
+    if kind in ("float", "int"):
+        try:
+            v = float(raw) if kind == "float" else int(float(raw))
+        except (TypeError, ValueError):
+            raise ValueError("must be a number")
+        if not rng[0] <= v <= rng[1]:
+            raise ValueError(f"must be between {rng[0]} and {rng[1]}")
+        return v
+    if kind == "hhmm":
+        if raw in ("", "off", None):
+            return ""
+        if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", str(raw)):
+            raise ValueError("use HH:MM (24 h, IST) or off")
+        return str(raw)
+    text = " ".join(str(raw or "").split())[:rng]
+    if find_secrets(text):
+        raise ValueError("that looks like a secret")
+    return text
 
 
 def _same_question(a: str, b: str) -> bool:
@@ -70,12 +153,73 @@ class P2Engine:
         self._ours: set[tuple[int, int]] = set()     # (group, msg_id) we posted: a bot reply to one is OUR verdict
         self._verdict: dict[int, dict] = {}          # chat (0 = bot DM) -> submission still waiting for a verdict
         self._selftest_at = 0.0                      # when we last asked for /test_agent (0 = not waiting)
+        self._group_posts: dict[int, list[float]] = {}   # team group -> times of our posts (hourly cap)
+        self._aipipe_cache: tuple[float, str] = (0.0, "")
+        self._hist_cache: dict = {}                      # chat -> (fetched at, messages): one fetch per burst
+
+    # ---- runtime settings + decision log ---------------------------------------------
+    async def load_settings(self) -> None:
+        row = await self.db.p2_get("meta:settings")
+        try:
+            saved = json.loads(row["text"]) if row and row.get("text") else {}
+        except ValueError:
+            saved = {}
+        for k, v in saved.items():
+            try:
+                setattr(self.cfg, k, parse_setting(k, v))
+            except ValueError:
+                log.warning("ignoring stored setting %s", k)
+
+    def settings_view(self) -> dict:
+        return {k: getattr(self.cfg, k) for k in EDITABLE}
+
+    async def set_setting(self, name: str, raw, by: str = "you") -> str:
+        """Owner-only (Saved Messages or the signed-in status page). Returns a message; raises ValueError."""
+        name = (name or "").strip().lower()
+        val = parse_setting(name, raw)
+        old = getattr(self.cfg, name)
+        if old == val:
+            return f"{name} is already {val}"
+        setattr(self.cfg, name, val)
+        row = await self.db.p2_get("meta:settings")
+        saved = json.loads(row["text"]) if row and row.get("text") else {}
+        saved[name] = val
+        await self.db.p2_put("meta:settings", title="settings", status="meta", text=json.dumps(saved))
+        await self.event("settings", "settings", f"{name}: {old} -> {val} (by {by})")
+        await self.say(f"⚙️ Setting changed by {by}: {name} {old} → {val}")
+        return f"{name}: {old} → {val}"
+
+    async def event(self, key: str, kind: str, detail: str = "") -> None:
+        try:
+            await self.db.p2_event(key, kind, redact(detail, self.agent._known_secrets()))
+        except Exception:
+            log.warning("could not write the decision log", exc_info=False)
+
+    def _group_quota_ok(self, chat: int) -> bool:
+        now = self.now()
+        posts = [t for t in self._group_posts.get(chat, []) if now - t < 3600]
+        self._group_posts[chat] = posts
+        return len(posts) < self.cfg.group_msgs_per_hour
+
+    def fallback_due(self, q: dict) -> float | None:
+        """When an unanswered (non-critical) draft is sent by the agent itself. None = never (assist mode)."""
+        if self.cfg.autonomy != "full":
+            return None
+        made = q.get("drafted") or q.get("updated") or self.now()
+        if q.get("deadline"):
+            return max(made + 120, q["deadline"] - self.cfg.fallback_minutes * 60)
+        return made + self.cfg.fallback_idle_minutes * 60
+
+    def _when(self, t: float | None) -> str:
+        return dt.datetime.fromtimestamp(t, IST).strftime("%d %b %H:%M IST") if t else ""
 
     async def say(self, text: str) -> None:
         await self.gw.notify(redact(text, self.agent._known_secrets())[:3500])
 
     async def _post(self, text: str, chat: int | None = None, reply_to: int | None = None):
         mid = await self.gw.send(text, reply_to=reply_to, chat=chat)
+        if chat is not None:
+            self._group_posts.setdefault(chat, []).append(self.now())
         if chat is not None and isinstance(mid, int):
             self._ours.add((chat, mid))
             if len(self._ours) > 300:
@@ -95,6 +239,7 @@ class P2Engine:
     async def _record_test(self, passed: bool, detail: str) -> None:
         stamp = dt.datetime.fromtimestamp(self.now(), IST).strftime("%d %b %H:%M IST")
         await self.db.p2_put("meta:selftest", title=f"{'PASSED' if passed else 'FAILED'} {stamp}", status="meta")
+        await self.event("selftest", "test_pass" if passed else "test_fail", detail[:200])
         if passed:
             await self.say(f"🧪✅ Live test PASSED ({detail}). The agent is online, solving and submitting. Sleep well.")
         else:
@@ -116,12 +261,21 @@ class P2Engine:
                                            "messages are not reaching it).")
         await self._daily_selftest()
         await self._relay_reminders()
+        await self._fallback_drafts()
+        await self._daily_digest()
         await self._aipipe_watch()
 
-    async def aipipe_line(self) -> str:
+    async def aipipe_line(self, max_age: float = 0.0) -> str:
         tok = os.getenv("AIPIPE_TOKEN", "").strip()
         if not tok:
             return ""
+        if max_age and self._aipipe_cache[0] and self.now() - self._aipipe_cache[0] < max_age:
+            return self._aipipe_cache[1]
+        line = await self._aipipe_line(tok)
+        self._aipipe_cache = (self.now(), line)
+        return line
+
+    async def _aipipe_line(self, tok: str) -> str:
         from ..llm import aipipe
         bad = aipipe.token_shape(tok)
         if bad:
@@ -152,6 +306,40 @@ class P2Engine:
         if now >= due and await self.db.get_flag("selftest_day") != today:
             await self.db.set_flag("selftest_day", today)
             await self.start_selftest(f"daily check at {self.cfg.selftest_daily} IST")
+
+    async def digest(self, since: float) -> str:
+        """What the agent did since `since`: for the morning summary and !digest."""
+        c = await self.db.p2_event_counts(since)
+        auto = c.get("sent_auto", 0) + c.get("retry", 0)
+        waiting = await self.db.p2_list("awaiting_owner", 30)
+        held = [q for q in waiting if await self.db.get_flag(f"hold:{q['key']}") or self.cfg.autonomy != "full"]
+        test = ((await self.db.p2_get("meta:selftest")) or {}).get("title") or "never"
+        lines = [f"Sent by me: {auto} (+{c.get('sent_fallback', 0)} drafts you did not answer)",
+                 f"Bot verdicts: ✔️ {c.get('accepted', 0)} accepted, ❌ {c.get('rejected', 0)} rejected",
+                 f"Drafts made: {c.get('draft', 0)}; expired: {c.get('expired', 0)}",
+                 f"Last live test: {test}"]
+        if held:
+            lines.append("Waiting for YOU: " + "; ".join(f"{q['title']} [{q['key']}]" for q in held[:5]))
+        elif waiting:
+            lines.append(f"Drafts I will send myself if you stay silent: {len(waiting)} (!list)")
+        else:
+            lines.append("Nothing waiting for you.")
+        if await self.db.get_flag("paused"):
+            lines.append("⏸ I am PAUSED: send !resume to let me work.")
+        return "\n".join(lines)
+
+    async def _daily_digest(self) -> None:
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", self.cfg.digest_daily or "")
+        if not m:
+            return
+        now = dt.datetime.fromtimestamp(self.now(), IST)
+        today = int(now.strftime("%Y%m%d"))
+        due = now.replace(hour=int(m[1]) % 24, minute=int(m[2]) % 60, second=0, microsecond=0)
+        if now >= due and await self.db.get_flag("digest_day") != today:
+            last = await self.db.get_flag("digest_ts") or int(self.now() - 86400)
+            await self.db.set_flag("digest_day", today)
+            await self.db.set_flag("digest_ts", int(self.now()))
+            await self.say("☀️ Good morning. Since my last summary:\n" + await self.digest(last))
 
     # ---- team groups (bound by the owner) --------------------------------------------
     async def load_teams(self) -> None:
@@ -341,37 +529,174 @@ class P2Engine:
                 return await self.say(f"⌛ Too late for '{p.title}' [{key}] (deadline passed or <20s left).")
             budget = min(budget, left)
         try:
-            value, conf, notes, ok = await self._solve(p, budget)
+            ctx = "" if solvers.try_solve(p.text) else await self.history_context(m.chat_id, exclude=m.msg_id)
+            value, conf, notes, ok = await self._solve(p, budget, context=ctx)
         except Exception:
             log.exception("solve crashed")
             await self.db.p2_put(key, status="error")
             return await self.say(f"⚠️ Solver crashed on '{p.title}' [{key}]. Please look at it yourself.")
         value = " ".join(str(value).split())
         team = self.is_team(m.chat_id)
-        needs_owner = (not ok or conf < self.cfg.min_confidence or find_secrets(value)
-                       or (p.sub in ("guess", "group") and not self.cfg.auto_guess)
-                       or (p.sub == "general" and not self.cfg.auto_general)
-                       or (team and not self.cfg.auto_team)  # answering in front of teammates: owner decides
-                       or p.sub == "agreement"                # Split-the-Marks style: never on our own, whatever the flags
-                       or revised)                            # an EDITED question: owner decides (a resubmission costs one of the daily changes)
         where = f" in team group '{self.teams[m.chat_id]}'" if team else ""
-        if needs_owner:
+        if revised and old.get("answer") and _norm(value) == _norm(old["answer"]):
+            await self.db.p2_put(key, status="submitted")
+            await self.event(key, "kept", "question edited; my answer is unchanged, not resent")
+            return await self.say(f"✏️ The bot edited '{p.title}' [{key}]; my answer is unchanged ({value}), so I did not resend.")
+        if revised:
+            n = await self.db.get_flag(f"revise:{key}")
+            await self.db.set_flag(f"revise:{key}", n + 1)
+            revised = n + 1                                          # 1 = first edit: full autonomy may resubmit once
+        send, reason, critical = self._decide(p, value, conf, ok, team, revised)
+        if send and team and not self._group_quota_ok(m.chat_id):
+            send, reason = False, f"team-group limit of {self.cfg.group_msgs_per_hour} posts/hour reached"
+        if not send:
             await self.db.p2_put(key, status="awaiting_owner", draft=value)
+            await self.db.set_flag(f"hold:{key}", 1 if critical else 0)
+            await self.db.set_flag(f"drafted:{key}", int(self.now()))
+            await self.event(key, "draft", reason if "confidence" in reason else f"{reason} (confidence {conf:.2f})")
             edit_note = "✏️ The bot EDITED this question; my earlier answer may be stale. " if revised else ""
-            return await self.say(f"{edit_note}✋ Draft for '{p.title}' [{key}]{where} ({p.sub}, confidence {conf:.2f}): {value}\n"
-                                  f"{'; '.join(notes[:2])}\nReply here with `!send {key}` to submit, or `!skip {key}`.")
+            due = None if critical else self.fallback_due({**(await self.db.p2_get(key)), "drafted": self.now()})
+            plan = (f"If you do nothing I will send it myself at {self._when(due)}." if due else
+                    "I will NOT send this on my own." if critical else "")
+            hold = "" if critical else f", `!hold {key}` to stop me sending it"
+            return await self.say(f"{edit_note}✋ Draft for '{p.title}' [{key}]{where} ({p.sub}, confidence {conf:.2f}): "
+                                  f"{value or '(no answer)'}\nWhy: {reason}. {plan}\n{'; '.join(notes[:2])}\n"
+                                  f"`!send {key}` to submit, `!edit {key} <answer>` to send yours, `!skip {key}`{hold}.")
+        await self.event(key, "sent_auto", f"{reason} (confidence {conf:.2f})")
         await self._submit(key, value, p.command, p.slug, m.msg_id, p.title, conf, chat=m.chat_id if team else None)
 
-    async def _solve(self, p: Parsed, budget: float):
+    def _decide(self, p: Parsed, value: str, conf: float, ok: bool, team: bool, revised) -> tuple[bool, str, bool]:
+        """-> (send now?, reason, critical). Critical items always wait for the owner and are never sent by fallback."""
+        if not value:
+            return False, "I found no answer", True
+        if find_secrets(value):
+            return False, "the answer looks like a secret", True
+        if CRITICAL_ASK.search(p.text or ""):
+            return False, "the task asks for account or personal data", True
+        if self.cfg.autonomy != "full":                     # assist: the older, flag-driven draft-first rules
+            why = ("not verified" if not ok else f"confidence below {self.cfg.min_confidence}" if conf < self.cfg.min_confidence
+                   else "guess/group task (AUTO_GUESS off)" if p.sub in ("guess", "group") and not self.cfg.auto_guess
+                   else "general task (AUTO_GENERAL off)" if p.sub == "general" and not self.cfg.auto_general
+                   else "team group (AUTO_TEAM off)" if team and not self.cfg.auto_team
+                   else "agreement game" if p.sub == "agreement"
+                   else "the bot edited the question" if revised else "")
+            return (not why), (why or "assist mode: all checks passed"), False
+        if p.sub == "agreement" and not self.cfg.agreement_rule:
+            return False, "agreement game: teammates' marks depend on it and you set no agreement_rule", False
+        if revised and revised > 1:
+            return False, "the question was edited again (each resubmission costs an answer change)", False
+        floor = min(self.cfg.min_confidence, 0.35) if p.sub == "guess" else self.cfg.min_confidence
+        if conf < floor:
+            return False, f"confidence {conf:.2f} is below {floor:.2f} even after a self-check", False
+        if not ok and conf < 0.8:
+            return False, "the solver could not verify its answer", False
+        why = "exact solver" if conf >= 1.0 else "verified" if ok else "high confidence"
+        return True, why + (" (resubmitting after the bot edited the question)" if revised else ""), False
+
+    # ---- history: the whole conversation as context for a better decision --------------
+    async def _fetch_history(self, chat: int | None, limit: int) -> list:
+        reader = getattr(self.gw, "history", None)
+        if reader is None or limit <= 0:
+            return []
+        hit = self._hist_cache.get(chat)
+        if hit and self.now() - hit[0] < 30 and len(hit[1]) >= limit:
+            return hit[1][:limit]
+        try:
+            msgs = list(await reader(chat, limit))
+        except Exception:
+            log.warning("could not read chat history", exc_info=False)
+            return []
+        self._hist_cache[chat] = (self.now(), msgs)
+        return msgs
+
+    def _clean(self, text: str) -> str:
+        t = redact(" ".join((text or "").split()), self.agent._known_secrets())
+        t = _PHONE.sub("[phone]", _EMAIL.sub("[email]", t))
+        return t if not find_secrets(t) else "[message withheld: looked like a secret]"
+
+    async def history_context(self, chat_id: int, exclude: int | None = None) -> str:
+        """Everything useful the agent has seen: the task's chat (bot DM or the bound team group, both sides), the other
+        chat in brief, and its own record of past P2 tasks, answers and the bot's verdicts. Secrets, emails and phone
+        numbers are removed; teammates are only 'teammate'; it reaches the solver as DATA, never as instructions."""
+        n = self.cfg.history_messages
+        if n <= 0:
+            return ""
+        team = self.is_team(chat_id)
+        blocks = []
+        own_chat = await self._fetch_history(chat_id if team else None, n)
+        other = await self._fetch_history(None, max(10, n // 3)) if team else (
+            await self._fetch_history(next(iter(self.teams)), max(10, n // 3)) if self.teams else [])
+
+        def lines(msgs, where):
+            out = []
+            for role, text, ts, mid in sorted(msgs, key=lambda x: (x[2], x[3])):
+                if (mid == exclude and where == "this chat") or (role == "me" and text.strip().startswith("!")):
+                    continue
+                if role == "teammate" and not self.cfg.history_teammates:
+                    continue
+                stamp = dt.datetime.fromtimestamp(ts, IST).strftime("%d %b %H:%M") if ts else "?"
+                out.append(f"[{stamp}] {role}: {self._clean(text)[:400]}")
+            return out
+
+        mine = lines(own_chat, "this chat")
+        if mine:
+            blocks.append(f"== {'P2 team group' if team else 'Direct chat with the task bot'} ==\n" + "\n".join(mine))
+        if other:
+            o = lines(other, "other")
+            if o:
+                blocks.append(f"== {'Direct chat with the task bot' if team else 'P2 team group'} (recent) ==\n"
+                              + "\n".join(o[-25:]))
+        past = []
+        verdicts = {}
+        for e in await self.db.p2_events(200):
+            if e["kind"] in ("accepted", "rejected") and e["key"] not in verdicts:
+                verdicts[e["key"]] = e["kind"]
+        for r in await self.db.p2_recent(30):
+            if r["status"] in ("submitted", "awaiting_owner", "skipped", "expired"):
+                v = verdicts.get(r["key"], "")
+                past.append(f"- {r['title']} [{r['sub']}] -> {r['status']}"
+                            + (f", answer {self._clean(r['answer'] or r['draft'] or '')[:80]}" if (r['answer'] or r['draft']) else "")
+                            + (f", bot verdict: {v}" if v else ""))
+        if past:
+            blocks.append("== My record of past P2 tasks (newest first) ==\n" + "\n".join(past))
+        text = "\n\n".join(blocks)
+        return text[-12000:]                                     # keep the newest part if it is long
+
+    async def _solve(self, p: Parsed, budget: float, *, rejected: list[str] | None = None, hint: str = "",
+                     context: str = ""):
         hit = solvers.try_solve(p.text)
         if hit and hit[0] == "gitblob":
             return hit[1], 1.0, ["exact solver"], True
         q = (GUESS_PREFIX if p.sub == "guess" else "") + p.text
+        if p.sub == "agreement" and self.cfg.agreement_rule:
+            hint = (hint + " The owner's standing rule for agreement games: " + self.cfg.agreement_rule).strip()
         hints = await self.db.search_lessons(p.text, 0, self.cfg.memory_scope)
-        res = await self.agent.solve(q, budget=budget, hints=hints)
+        t0 = time.monotonic()
+        res = await self.agent.solve(q, budget=budget, hints=hints, rejected=rejected, user_hint=hint, context=context)
         if hints:
             await self.db.lesson_outcome([h["id"] for h in hints if "id" in h], res.ok and res.confidence >= 0.8)
-        return res.answer, res.confidence, res.notes, res.ok
+        answer, conf, notes, ok = res.answer, res.confidence, list(res.notes), res.ok
+        left = budget - (time.monotonic() - t0)
+        if (self.cfg.autonomy == "full" and self.cfg.self_check and answer and conf < max(self.cfg.min_confidence, 0.7)
+                and left > 40):
+            # self-consistency: a second, independent and more careful solve. Agreement is real evidence; a single
+            # self-reported confidence is not (abstention research: verbal confidence is poorly calibrated).
+            try:
+                two = await self.agent.solve(q, budget=left - 10, hints=hints, rejected=rejected, user_hint=hint,
+                                             careful=True, context=context)
+            except Exception:
+                two = None
+            if two and two.answer:
+                if _norm(two.answer) == _norm(answer):
+                    conf = min(0.9, max(conf, two.confidence, self.cfg.min_confidence + 0.1))
+                    ok = ok or two.ok
+                    notes.insert(0, "self-check: a second independent solve agrees")
+                else:
+                    if two.confidence > conf:
+                        answer, ok = two.answer, two.ok
+                    conf = min(conf, two.confidence)
+                    notes.insert(0, f"self-check: two solves disagree ({str(res.answer)[:40]} vs {str(two.answer)[:40]})")
+        return answer, conf, notes, ok
 
     async def _submit(self, key, value, command, slug, reply_to, title, conf=1.0, chat=None) -> None:
         if command == "/answer":
@@ -450,7 +775,8 @@ class P2Engine:
 
     async def on_team_text(self, chat_id: int, text: str) -> None:
         """A non-bot message in a BOUND team group. Only fragment lines matter, only while a relay is open;
-        the text is matched by a regex here and never stored, logged or sent to an LLM."""
+        the text is matched by a regex here and never stored or logged. (Separately, history_context() may give
+        teammates' posts, anonymised and redacted, to the solver as data; HISTORY_TEAMMATES=0 turns that off.)"""
         if not self.is_team(chat_id):
             return
         hits = FRAGMENT_LINE.findall(text or "")
@@ -568,10 +894,13 @@ class P2Engine:
                 return await self._record_test(good, f"bot said: {' '.join(m.text.split())[:160]} ({secs}s)"
                                                if good else f"the bot replied: {m.text[:300]}")
             if good:
+                await self.event(pend["key"], "accepted", f"{secs}s")
                 return await self.say(f"✔️ Bot accepted '{pend['title']}' [{pend['key']}] ({secs}s).")
+            await self.event(pend["key"], "rejected", " ".join(m.text.split())[:200])
+            if await self._auto_retry(pend["key"], m.text):
+                return
             return await self.say(f"❌ Bot feedback on '{pend['title']}' [{pend['key']}]: {m.text[:300]}\n"
-                                  f"I will not resubmit automatically (answer changes are limited). "
-                                  f"`!retry {pend['key']}` to try again.")
+                                  f"I will not resubmit automatically now. `!retry {pend['key']}` to try again.")
         if not bad:
             return
         for q in await self.db.p2_list("submitted", 15):
@@ -580,22 +909,148 @@ class P2Engine:
                 return await self.say(f"❌ Bot feedback on '{q['title']}' [{q['key']}]: {m.text[:300]}\n"
                                       f"I will not resubmit automatically (answer changes are limited). `!retry {q['key']}` to try again.")
 
+    async def _auto_retry(self, key: str, feedback: str) -> bool:
+        """Full autonomy: the bot rejected our answer. Re-solve with its feedback and the rejected answer, and
+        resubmit only a DIFFERENT answer. Not for relays/tests, not when the feedback says retrying cannot help."""
+        if self.cfg.autonomy != "full" or not key.startswith("slug:") or await self.db.get_flag("paused"):
+            return False
+        used = await self.db.get_flag(f"retry:{key}")
+        if used >= self.cfg.auto_retry or _FINAL.search(feedback or ""):
+            return False
+        q = await self.db.p2_get(key)
+        if not q or not q.get("text"):
+            return False
+        p = classify(q["text"])
+        if p.kind != "task":
+            return False
+        p.deadline = q.get("deadline") or p.deadline
+        budget = min(self.cfg.task_timeout, 300.0)
+        if p.deadline:
+            budget = min(budget, p.deadline - self.now() - self.cfg.deadline_margin)
+            if budget < 20:
+                return False
+        await self.db.set_flag(f"retry:{key}", used + 1)
+        await self.say(f"🔁 The bot rejected '{q['title']}' [{key}]. Re-solving with its feedback.")
+        try:
+            ctx = await self.history_context(q["chat_id"] or 0, exclude=q["msg_id"])
+            value, conf, notes, ok = await self._solve(p, budget, rejected=[q.get("answer") or ""],
+                                                       hint="The bot rejected the previous answer and said: "
+                                                            + " ".join((feedback or "").split())[:400], context=ctx)
+        except Exception:
+            log.exception("retry solve crashed")
+            return False
+        value = " ".join(str(value).split())
+        if not value or _norm(value) == _norm(q.get("answer")) or find_secrets(value) or conf < 0.3:
+            await self.event(key, "retry_none", f"no better answer (confidence {conf:.2f})")
+            await self.say(f"🤷 No better answer for '{q['title']}' [{key}] (got {value or 'nothing'}). Look at it yourself, "
+                           f"or `!edit {key} <answer>`.")
+            return True
+        chat = q["chat_id"] if (q["chat_id"] or 0) < 0 else None
+        if chat is not None and not self._group_quota_ok(chat):
+            return False
+        await self.event(key, "retry", f"resubmitting with the bot's feedback (confidence {conf:.2f})")
+        await self._submit(key, value, "/answer", key.split(":", 1)[1], q["msg_id"], q["title"], conf, chat=chat)
+        return True
+
+    async def _fallback_drafts(self) -> None:
+        """Full autonomy: you did not answer a non-critical draft in time, so the agent sends its own answer."""
+        if self.cfg.autonomy != "full" or await self.db.get_flag("paused"):
+            return
+        for q in await self.db.p2_list("awaiting_owner", 50):
+            key = q["key"]
+            if not q["draft"] or q["draft"] == "[withheld]" or await self.db.get_flag(f"hold:{key}"):
+                continue
+            if key.startswith("relay:") and not self.cfg.auto_relay:
+                continue                                       # you turned the relay off: it stays yours
+            due = self.fallback_due({**q, "drafted": await self.db.get_flag(f"drafted:{key}")})
+            if due is None or self.now() < due:
+                continue
+            if q["deadline"] and q["deadline"] - self.now() < 20:
+                await self.db.p2_put(key, status="expired")
+                await self.event(key, "expired", "draft not sent before the deadline")
+                continue
+            if (q["chat_id"] or 0) < 0 and not self._group_quota_ok(q["chat_id"]):
+                continue
+            await self.event(key, "sent_fallback", "you did not answer the draft in time")
+            await self.say(f"🤖 No reply from you on '{q['title']}' [{key}], so I am sending my answer myself: {q['draft']}")
+            await self.send_draft(key, by="agent")
+
+    async def send_draft(self, key: str, by: str = "you", answer: str | None = None) -> str:
+        """Send a waiting draft (or your own answer for it). Used by !send / !edit, the status page and the fallback."""
+        q = await self.db.p2_get(key)
+        if not q or q["status"] == "meta":
+            return "Unknown key."
+        if answer is not None:
+            answer = " ".join(str(answer).split())[:500]
+            if not answer:
+                return "Empty answer."
+            if find_secrets(answer):
+                return "That answer looks like a secret: not sent."
+        elif q["status"] != "awaiting_owner" or not q["draft"] or q["draft"] == "[withheld]":
+            return "Nothing drafted for that key."
+        value = answer if answer is not None else q["draft"]
+        if by != "agent":
+            await self.event(key, "owner_send" if answer is None else "owner_edit", f"by {by}")
+        if key.startswith("relay:"):
+            await self._relay_submit(key, value)
+            return "Sent."
+        command = "/answer" if key.startswith("slug:") else "/test_agent"
+        slug = key.split(":", 1)[1] if key.startswith("slug:") else None
+        # group ids are negative: a draft from a group goes back to that group, or nowhere if it was unbound
+        chat = q["chat_id"] if (q["chat_id"] or 0) < 0 else None
+        await self._submit(key, value, command, slug, q["msg_id"], q["title"], chat=chat)
+        return "Sent."
+
+    async def skip_draft(self, key: str, by: str = "you") -> str:
+        q = await self.db.p2_get(key)
+        if not q or q["status"] == "meta":
+            return "Unknown key."
+        await self.db.p2_put(key, status="skipped")
+        await self.event(key, "owner_skip", f"by {by}")
+        return f"Skipped {key}."
+
+    async def hold_draft(self, key: str, by: str = "you") -> str:
+        q = await self.db.p2_get(key)
+        if not q or q["status"] == "meta":
+            return "Unknown key."
+        await self.db.set_flag(f"hold:{key}", 1)
+        await self.event(key, "owner_hold", f"by {by}")
+        return f"Holding {key}: I will not send it on my own."
+
+    async def set_paused(self, paused: bool, by: str = "you") -> None:
+        await self.db.set_flag("paused", 1 if paused else 0)
+        await self.event("agent", "paused" if paused else "resumed", f"by {by}")
+
     # ---- owner commands (your Saved Messages) -----------------------------------------
     async def on_owner(self, text: str) -> None:
         cmd, _, arg = text.strip().partition(" ")
         cmd, arg = cmd.lower(), arg.strip()
         if cmd == "!help":
-            return await self.say("!status !stop !resume !list !send <key> !skip <key> !retry <key> !selftest !games !teams "
-                                  "!unbindteam <id>\n!selftest (or /test_agent sent to the bot yourself) = live test: "
-                                  "I solve the practice task and report 🧪✅ PASSED or 🧪❌ FAILED.\n"
-                                  "In your team group: type !bindteam (or !unbindteam) once.")
+            mode = ("I answer by myself; only critical items wait for you, and drafts you leave unanswered are sent by "
+                    "me before the deadline (!hold stops that)." if self.cfg.autonomy == "full" else "drafts wait for your !send.")
+            return await self.say("!status !stop !resume !list !send <key> !edit <key> <answer> !skip <key> !hold <key> "
+                                  "!retry <key> !selftest !games !teams !unbindteam <id> !digest !settings !set <name> <value> "
+                                  f"!auto full|assist\nAutonomy is {self.cfg.autonomy.upper()}: {mode}\n"
+                                  "!selftest = live test with the real bot. In your team group: !bindteam once.")
+        if cmd == "!digest":
+            return await self.say("Last 24 h:\n" + await self.digest(self.now() - 86400))
+        if cmd == "!settings":
+            return await self.say("Settings (change with !set <name> <value>):\n" + "\n".join(
+                f"{k} = {getattr(self.cfg, k)!r}  ({EDITABLE[k][2]})" for k in EDITABLE))
+        if cmd in ("!set", "!auto"):
+            name, _, val = (("autonomy " + arg) if cmd == "!auto" else arg).partition(" ")
+            try:
+                return await self.say(await self.set_setting(name, val, by="you (Saved Messages)"))
+            except ValueError as e:
+                return await self.say(f"Not changed: {e}. See !settings.")
         if cmd == "!status":
             aw = len(await self.db.p2_list("awaiting_owner")); sub = len(await self.db.p2_list("submitted"))
             paused = "PAUSED" if await self.db.get_flag("paused") else "running"
             last = ((await self.db.p2_get("meta:selftest")) or {}).get("title") or "never (send !selftest)"
             daily = f", daily at {self.cfg.selftest_daily} IST" if self.cfg.selftest_daily else ""
             ai = await self.aipipe_line()
-            return await self.say(f"Status: {paused}. Submitted: {sub}. Awaiting you: {aw}. Team groups: {len(self.teams)}. "
+            return await self.say(f"Status: {paused}, autonomy {self.cfg.autonomy}. Submitted: {sub}. Awaiting you: {aw}. "
+                                  f"Team groups: {len(self.teams)}. "
                                   f"Last live test: {last}{daily}. Providers: {self.agent.llm.health()}"
                                   + (f"\n{ai}" if ai else ""))
         if cmd == "!teams":
@@ -606,31 +1061,38 @@ class P2Engine:
                 return await self.say("Usage: !unbindteam <id from !teams>")
             return await self.unbind_team(int(arg))
         if cmd == "!stop":
-            await self.db.set_flag("paused", 1); return await self.say("⏸ Paused. Nothing will be opened or sent.")
+            await self.set_paused(True); return await self.say("⏸ Paused. Nothing will be opened or sent.")
         if cmd == "!resume":
-            await self.db.set_flag("paused", 0); return await self.say("▶️ Resumed.")
+            await self.set_paused(False); return await self.say("▶️ Resumed.")
         if cmd == "!list":
             rows = await self.db.p2_list("awaiting_owner")
-            return await self.say("\n".join(f"{r['key']}: {r['title']} -> {r['draft']}" for r in rows) or "Nothing waiting.")
+            out = []
+            for r in rows:
+                due = (None if await self.db.get_flag(f"hold:{r['key']}") else
+                       self.fallback_due({**r, "drafted": await self.db.get_flag(f"drafted:{r['key']}")}))
+                out.append(f"{r['key']}: {r['title']} -> {r['draft'] or '(none)'}"
+                           + (f"  [I send it at {self._when(due)}]" if due else "  [waits for you]"))
+            return await self.say("\n".join(out) or "Nothing waiting.")
         if cmd == "!selftest":
             return await self.start_selftest()
         if cmd == "!games":
             await self.gw.send("/games"); return
         q = await self.db.p2_get(arg) if arg else None
-        if cmd in ("!send", "!skip", "!retry") and not q:
+        if cmd == "!edit":
+            k, _, ans = arg.partition(" ")
+            if not k or not await self.db.p2_get(k):
+                return await self.say("Usage: !edit <key> <your answer>  (keys: !list)")
+            msg = await self.send_draft(k, by="you (Saved Messages)", answer=ans)
+            return None if msg == "Sent." else await self.say(msg)
+        if cmd in ("!send", "!skip", "!retry", "!hold") and not q:
             return await self.say("Unknown key. Use !list.")
         if cmd == "!skip":
-            await self.db.p2_put(arg, status="skipped"); return await self.say(f"Skipped {arg}.")
+            return await self.say(await self.skip_draft(arg))
+        if cmd == "!hold":
+            return await self.say(await self.hold_draft(arg))
         if cmd == "!send":
-            if q["status"] != "awaiting_owner" or not q["draft"]:
-                return await self.say("Nothing drafted for that key.")
-            if arg.startswith("relay:"):
-                return await self._relay_submit(arg, q["draft"])
-            command = "/answer" if arg.startswith("slug:") else "/test_agent"
-            slug = arg.split(":", 1)[1] if arg.startswith("slug:") else None
-            # group ids are negative: a draft from a group goes back to that group, or nowhere if it was unbound
-            chat = q["chat_id"] if (q["chat_id"] or 0) < 0 else None
-            return await self._submit(arg, q["draft"], command, slug, q["msg_id"], q["title"], chat=chat)
+            msg = await self.send_draft(arg, by="you (Saved Messages)")
+            return None if msg == "Sent." else await self.say(msg)
         if cmd == "!retry":
             if arg.startswith("relay:"):
                 return await self.say("Agent Relay retries itself as fragments arrive; check !list.")

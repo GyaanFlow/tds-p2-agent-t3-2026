@@ -327,5 +327,6 @@ def test_edited_question_becomes_owner_draft_not_auto_resubmit(tmp_path):
         changed = AWAKE.replace("Practice task", "Practice task 2") if "Practice task" in AWAKE else AWAKE + "\nNew extra requirement: use uppercase."
         await eng.on_message(Incoming(100, 77, changed, edited=True))
         assert len(gw.sent) == 1                                    # never auto-spends another daily answer change
-        assert any("EDITED" in n and "!send" in n for n in gw.notes)
+        # the edit does not change the hash: nothing to resend, and the owner is told why
+        assert any("edited" in n and "did not resend" in n for n in gw.notes)
     run(go())

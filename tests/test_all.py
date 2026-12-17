@@ -60,6 +60,7 @@ class ScriptedLLM:
 
 
 def cfg(**kw):
+    kw.setdefault("autonomy", "assist")       # older tests cover draft-first; tests/test_autonomy.py covers "full"
     s = Settings(bot_token="123456:" + "A" * 35, admin_ids=frozenset({ADMIN}), secret_key="s3cret-key-123", **kw)
     return s
 
