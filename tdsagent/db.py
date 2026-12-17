@@ -240,6 +240,16 @@ class DB:
     async def p2_list(self, status: str, limit: int = 20):
         return await self.run("SELECT * FROM p2 WHERE status=? ORDER BY updated DESC LIMIT ?", (status, limit), many=True)
 
+    async def p2_recent(self, limit: int = 15):
+        """Newest task rows (meta/open bookkeeping rows excluded), for the status page."""
+        return await self.run("SELECT key, title, sub, status, answer, draft, deadline, updated FROM p2 "
+                              "WHERE status NOT IN ('meta','opened') ORDER BY updated DESC LIMIT ?", (limit,), many=True)
+
+    async def p2_counts(self) -> dict:
+        rows = await self.run("SELECT status, COUNT(*) AS n FROM p2 WHERE status NOT IN ('meta','opened') "
+                              "GROUP BY status", (), many=True)
+        return {r["status"]: r["n"] for r in rows or []}
+
     async def get_flag(self, name: str) -> int:
         r = await self.run("SELECT v FROM offsets WHERE k=?", ("flag:" + name,), one=True)
         return r["v"] if r else 0

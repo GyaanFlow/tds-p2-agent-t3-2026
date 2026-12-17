@@ -32,6 +32,18 @@ idle services, which a userbot cannot survive; keeping it always-on means the Ho
    and Telegram code there. Type `exit`. Within 30 s the agent starts and Saved Messages shows "TDS P2 agent online".
 6. Check: `!status`, then `!selftest` in Saved Messages (see RUNBOOK.md section B).
 
+## Status page on the Railway URL (optional)
+The agent does not need a URL. If you want one: **Settings -> Networking -> Generate Domain**, and add a variable
+`STATUS_TOKEN` (24+ random characters, e.g. `python -c "import secrets;print(secrets.token_urlsafe(32))"`).
+- `https://<your-app>.up.railway.app/healthz` is public and shows only ok / Telegram connected / uptime.
+- `https://<your-app>.up.railway.app/` asks for the token, then shows: running/paused, Telegram, last live test, team
+  group, task counts, the last 15 tasks with their answers, AI provider state; buttons: run live test, check missed
+  messages, pause/resume.
+- Scripts: `curl -H "Authorization: Bearer $TOKEN" https://<your-app>.up.railway.app/api/status`,
+  and `curl -X POST -H "Authorization: Bearer $TOKEN" .../api/selftest`.
+- Never shown: keys, tokens, the session, phone number, question texts. No token set = only `/healthz` exists.
+- Before you log in (the "No Telegram session yet" phase) the URL answers 502: nothing runs yet.
+
 ## Rules that keep this safe
 - Exactly **one** running copy of the userbot. Do not also run it on your laptop with this account.
 - The session file on the volume is full access to your Telegram account: turn on 2FA for Railway and Telegram, never

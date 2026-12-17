@@ -46,6 +46,9 @@ python -m tdsagent.userbot run       # then deploy the same command on a VM/cont
   The agent solves the practice task, submits it and reports **🧪✅ Live test PASSED** with the bot's verdict, or
   **🧪❌ FAILED** with the reason (no practice task arrived, wrong answer, or no verdict within `VERDICT_WAIT`).
   `SELFTEST_DAILY=23:00` repeats it every day at that time (IST); `!status` shows the last result.
+- **Status page (optional)**: on Railway's URL, `/healthz` is public (ok, Telegram connected, uptime) and `/` shows
+  your agent's state, recent tasks and buttons (live test, check missed messages, pause/resume) after you sign in with
+  `STATUS_TOKEN`. Without a domain or a token the agent works exactly the same. See [deploy/railway.md](deploy/railway.md).
 - **Verdicts**: after every submission it reports the bot's verdict (✔️ accepted / ❌ rejected, never resubmitting on
   its own). In the team group only a bot reply to the agent's own post counts, so a teammate's "Incorrect" is not
   mistaken for yours.

@@ -207,6 +207,8 @@ async def run(cfg, db, agent) -> None:
     if not engine.teams:
         await engine.discover_from_common(await gw.common_groups())
     gw.wire(engine)
+    web_task, web_note = _start_web(cfg, engine, gw)
+    await gw.notify(web_note)
     await gw.notify("🟢 TDS P2 agent online. Commands: !help !status !stop !resume !list !send <key> !skip <key> !selftest\n"
                     "Before you sleep: send !selftest here (or /test_agent to the bot) and wait for 🧪✅ Live test PASSED.")
     task = asyncio.create_task(gw.discovery_loop(engine))
@@ -216,7 +218,24 @@ async def run(cfg, db, agent) -> None:
     finally:
         task.cancel()
         stask.cancel()
+        if web_task:
+            web_task.cancel()
         lock.close()
+
+
+def _start_web(cfg, engine, gw):
+    """Optional status page. No PORT (no web host) -> nothing starts and the agent runs as before."""
+    if not cfg.port:
+        return None, "🌐 No web port: status page off (the agent does not need it)."
+    from .web import MIN_TOKEN, create_status_app, serve
+    app = create_status_app(engine, cfg, token=cfg.status_token, connected=gw.client.is_connected)
+    task = asyncio.create_task(serve(app, cfg.port))
+    url = cfg.public_base_url or f"(no public domain yet; port {cfg.port})"
+    if len(cfg.status_token) >= MIN_TOKEN:
+        return task, f"🌐 Status page: {url}  (sign in with your STATUS_TOKEN; {url}/healthz is public)"
+    if cfg.status_token:
+        return task, f"🌐 STATUS_TOKEN is shorter than {MIN_TOKEN} characters, so the status page stays OFF. Only {url}/healthz works."
+    return task, f"🌐 Only {url}/healthz is on. Set STATUS_TOKEN (24+ random characters) in Railway to enable the status page."
 
 
 def login(cfg) -> None:

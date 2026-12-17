@@ -104,6 +104,8 @@ class Settings:
     mode: str = "saas"             # saas (owner-approved multi-user) | personal (admins only) | grader (one-reply JSON bot)
     reply_budget: float = 150.0    # grader mode: hard wall for the whole reply
     public_base_url: str = ""
+    status_token: str = ""         # userbot status page on the public URL; "" = only /healthz
+    port: int = 0                  # set by Railway/most hosts; 0 = no web server (the agent works without one)
     log_dir: str = "data/logs"
     log_ttl_days: int = 14
     memory_scope: str = "tenant"   # tenant | global | off
@@ -164,6 +166,8 @@ class Settings:
             mode=os.getenv("MODE", "saas").lower(),
             reply_budget=_float("REPLY_BUDGET", 150.0),
             public_base_url=_public_url(),
+            status_token=os.getenv("STATUS_TOKEN", "").strip(),
+            port=_int("PORT", 0),
             log_dir=os.getenv("LOG_DIR", "data/logs"),
             log_ttl_days=_int("LOG_TTL_DAYS", 14),
             memory_scope=os.getenv("MEMORY_SCOPE", "tenant").lower(),
