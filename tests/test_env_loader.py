@@ -31,3 +31,8 @@ def test_real_environment_wins(tmp_path, monkeypatch):
     p = tmp_path / ".env"; p.write_text("W_A=from-file\n")
     load_dotenv(str(p))
     assert os.environ["W_A"] == "from-env"
+
+
+def test_duplicate_name_last_value_wins(tmp_path, monkeypatch):
+    got = _load(tmp_path, monkeypatch, b"D_A=old-value\nD_B=1\nD_A=new-value\nD_C=keep\nD_C=\n", ["D_A", "D_B", "D_C"])
+    assert got == {"D_A": "new-value", "D_B": "1", "D_C": "keep"}      # an empty later line does not erase a value

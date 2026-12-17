@@ -59,7 +59,7 @@ def test_aipipe_only_student_gets_cheap_then_strong(monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("AIPIPE_TOKEN", jwt({}))
     specs = [(s.name, s.tier, s.model) for s in build_providers()]
-    assert ("aipipe", "cheap", "gpt-4.1-nano") in specs and ("aipipe-strong", "strong", "gpt-4.1-mini") in specs
+    assert ("aipipe", "cheap", "gpt-5.4-mini") in specs and ("aipipe-strong", "strong", "gpt-5.4") in specs
 
 
 def test_refused_key_is_skipped_then_retried(monkeypatch):

@@ -2,7 +2,7 @@
 
 Facts from the AIPipe README/homepage (Dec 2026): sign in with Google at https://aipipe.org/login to get a token;
 the token is a JWT ("eyJ...", three dot-separated parts); OpenAI-compatible base https://aipipe.org/openai/v1;
-everyone gets about $0.10 per 7 days; GET https://aipipe.org/usage with the token returns
+a weekly budget per user (the README says $0.10; IITM accounts showed $2.00 on 2026-12-18); GET https://aipipe.org/usage with the token returns
 {"email", "days", "cost", "usage": [...], "limit"}. Nothing here prints the token or the email."""
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from typing import Optional
 import httpx
 
 USAGE_URL = "https://aipipe.org/usage"
-CHEAP_MODEL = "gpt-4.1-nano"     # ~$0.003 per agent task -> ~30 tasks on the free weekly budget
-STRONG_MODEL = "gpt-4.1-mini"    # asked only when the cheap answer is uncertain
+CHEAP_MODEL = "gpt-5.4-mini"     # answers first (checked on AIPipe 2026-12-18; 4.1-nano/5-nano are retired: 404)
+STRONG_MODEL = "gpt-5.4"         # asked only when the cheap answer is uncertain
 
 
 def token_shape(tok: str) -> Optional[str]:

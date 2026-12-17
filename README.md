@@ -72,8 +72,8 @@ secret-scanned. Revoke the token when P2 ends.
 Set any of `AIPIPE_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`.
 - **Fallback**: with several set, a provider that fails, rate-limits (429) or is overloaded (5xx / Claude 529) is skipped and the next one answers.
   Comma-separated keys (`OPENAI_API_KEY=k1,k2`) rotate within a provider.
-- **Cheap first, strong when unsure**: every task starts on the cheap model (default `gpt-4.1-mini` / `claude-haiku-5-5`).
-  Only if the answer looks uncertain (confidence < 0.8) is the strong model (`gpt-4.1` / `claude-opus-5-5`) asked once:
+- **Cheap first, strong when unsure**: every task starts on the cheap model (default `gpt-5.4-mini` / `claude-haiku-5-5`).
+  Only if the answer looks uncertain (confidence < 0.8) is the strong model (`gpt-5.5` / `claude-opus-5-5`) asked once:
   if it agrees, confidence goes up; if it disagrees, its answer wins. `/careful` uses the strong model from the start.
   Strong models are also the last-resort fallback when every cheap model is down.
 - **Claude** uses the official `anthropic` SDK (Messages API). On Opus/Sonnet 5.5 the server-side refusal fallback is on
@@ -89,10 +89,10 @@ Set any of `AIPIPE_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_AP
 2. Put it in `AIPIPE_TOKEN` (Railway Variables or `.env`). Nothing else is needed.
 3. `python scripts/check_env.py` checks the token, its expiry and your remaining budget without spending any of it.
 
-The free budget is about **$0.10 per 7 days**, so the agent answers with `gpt-4.1-nano` (about 30 tasks a week) and
-asks `gpt-4.1-mini` only when nano is unsure. Exact tasks (Git hashes, Agent Relay) use no AI at all. Saved Messages
-shows the budget at startup and in `!status`, and warns when 80% is used or the token is refused/expiring. A refused
-token is skipped for 30 minutes instead of slowing every task. Override with `AIPIPE_MODEL` / `AIPIPE_STRONG_MODEL`.
+The free budget is per week (IITM accounts showed **$2.00 per 7 days** in Dec 2026; `!status` shows yours), so the
+agent answers with `gpt-5.4-mini` and asks `gpt-5.4` only when it is unsure. Exact tasks (Git hashes, Agent
+Relay) use no AI at all. Saved Messages shows the budget at startup and in `!status`, and warns when 80% is used or
+the token is refused/expiring. A refused token is skipped for 30 minutes instead of slowing every task. Override with `AIPIPE_MODEL` / `AIPIPE_STRONG_MODEL`.
 
 ## Extra tools the agent can use
 - **Vision**: `LOOK: image.png` shows an image to a vision-capable model (providers without image support are skipped).

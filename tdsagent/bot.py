@@ -38,9 +38,9 @@ def user_spec(tok: str, providers: list[ProviderSpec]) -> ProviderSpec:
         base, model = pick("claude", "https://api.anthropic.com", "claude-haiku-5-5")
         return ProviderSpec("user", base, tok, model, "anthropic")
     if tok.startswith("sk-") and not tok.startswith("sk-or-"):
-        base, model = pick("openai", "https://api.openai.com/v1", "gpt-4.1-mini")
+        base, model = pick("openai", "https://api.openai.com/v1", "gpt-5.4-mini")
         return ProviderSpec("user", base, tok, model)
-    base, model = pick("aipipe", "https://aipipe.org/openai/v1", "gpt-4.1-nano")
+    base, model = pick("aipipe", "https://aipipe.org/openai/v1", "gpt-5.4-mini")
     return ProviderSpec("user", base, tok, model)
 
 

@@ -31,6 +31,7 @@ def load_dotenv(path: str | None = None) -> int:
         raw = open(path, "rb").read()
     except OSError:
         return 0
+    found: dict[str, str] = {}
     text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in raw[:200] else raw.decode("utf-8-sig", "replace")
     for line in text.splitlines():
         line = line.strip()
@@ -48,7 +49,10 @@ def load_dotenv(path: str | None = None) -> int:
             v = v[1:v.index(v[0], 1)]
         else:
             v = v.split(" #", 1)[0].strip()
-        if k and k.replace("_", "").isalnum() and k not in os.environ and v != "":
+        if k and k.replace("_", "").isalnum() and v != "":
+            found[k] = v                        # a name listed twice: the LAST value wins (usual .env rule)
+    for k, v in found.items():
+        if k not in os.environ:                 # real environment variables (Railway Variables) still win
             os.environ[k] = v
             n += 1
     return n
@@ -232,14 +236,15 @@ def build_providers() -> list[ProviderSpec]:
     if os.getenv("AIPIPE_TOKEN"):
         tok = os.environ["AIPIPE_TOKEN"]
         _pair(specs, "aipipe", os.getenv("AIPIPE_BASE", "https://aipipe.org/openai/v1"), tok,
-              os.getenv("AIPIPE_MODEL", "gpt-4.1-nano"), os.getenv("AIPIPE_STRONG_MODEL", "gpt-4.1-mini"))
-        # free budget is ~$0.10/week: nano answers (~30 tasks/week), mini is asked only when nano is unsure
+              os.getenv("AIPIPE_MODEL", "gpt-5.4-mini"), os.getenv("AIPIPE_STRONG_MODEL", "gpt-5.4"))
+        # the free weekly budget is limited: gpt-5.4-mini answers, gpt-5.4 is asked only when it is unsure
+        # (gpt-4.1-nano / gpt-5-nano are retired by OpenAI and return 404 through AIPipe; checked 2026-12-18)
         # AIPipe's OpenRouter route reaches Claude and other non-OpenAI models with the same token
         _pair(specs, "aipipe-or", os.getenv("AIPIPE_OPENROUTER_BASE", "https://aipipe.org/openrouter/v1"), tok,
               os.getenv("AIPIPE_OPENROUTER_MODEL", ""), os.getenv("AIPIPE_OPENROUTER_STRONG_MODEL", ""))
     if os.getenv("OPENAI_API_KEY"):
         _pair(specs, "openai", os.getenv("OPENAI_BASE", "https://api.openai.com/v1"), os.environ["OPENAI_API_KEY"],
-              os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), os.getenv("OPENAI_STRONG_MODEL", "gpt-4.1"))
+              os.getenv("OPENAI_MODEL", "gpt-5.4-mini"), os.getenv("OPENAI_STRONG_MODEL", "gpt-5.5"))
     if os.getenv("ANTHROPIC_API_KEY"):
         _pair(specs, "claude", os.getenv("ANTHROPIC_BASE", "https://api.anthropic.com"), os.environ["ANTHROPIC_API_KEY"],
               os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5"), os.getenv("ANTHROPIC_STRONG_MODEL", "claude-opus-5-5"),
