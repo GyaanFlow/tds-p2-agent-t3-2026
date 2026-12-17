@@ -21,18 +21,28 @@ def _float(name: str, default: float) -> float:
 
 
 def load_dotenv(path: str | None = None) -> int:
-    """Tiny .env reader (no dependency): KEY=VALUE, `export`, quotes, `# comments`. Real environment variables win."""
+    """Tiny .env reader (no dependency): KEY=VALUE, `export`, quotes, `# comments`. Real environment variables win.
+    Forgiving on purpose: also reads `KEY: value` lines (how dashboards display variables) and UTF-16 files
+    (what Windows PowerShell/Notepad may write)."""
+    import re
     path = path or os.getenv("ENV_FILE", ".env")
     n = 0
     try:
-        lines = open(path, encoding="utf-8-sig").read().splitlines()
+        raw = open(path, "rb").read()
     except OSError:
         return 0
-    for line in lines:
+    text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in raw[:200] else raw.decode("utf-8-sig", "replace")
+    for line in text.splitlines():
         line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+        if not line or line.startswith("#"):
             continue
-        k, _, v = line.removeprefix("export ").partition("=")
+        line = line.removeprefix("export ").strip()
+        if re.match(r"[A-Za-z_][A-Za-z0-9_]*\s*=", line):
+            k, _, v = line.partition("=")
+        elif re.match(r"[A-Za-z_][A-Za-z0-9_]*\s*:\s*\S", line):
+            k, _, v = line.partition(":")
+        else:
+            continue
         k, v = k.strip(), v.strip()
         if v and v[0] in "\"'" and v.count(v[0]) >= 2:
             v = v[1:v.index(v[0], 1)]
