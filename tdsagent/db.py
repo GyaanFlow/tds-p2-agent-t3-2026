@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS p2(
   answer TEXT, draft TEXT, text TEXT, attempts INTEGER DEFAULT 0, deadline REAL, created REAL, updated REAL);
 CREATE TABLE IF NOT EXISTS gh_repos(full_name TEXT PRIMARY KEY, created REAL);
 CREATE TABLE IF NOT EXISTS offsets(k TEXT PRIMARY KEY, v INTEGER);
+CREATE TABLE IF NOT EXISTS team_chats(chat_id INTEGER PRIMARY KEY, title TEXT, created REAL);
 """
 
 
@@ -245,6 +246,20 @@ class DB:
 
     async def set_flag(self, name: str, v: int) -> None:
         await self.run("INSERT INTO offsets VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", ("flag:" + name, v))
+
+    # P2 team groups the OWNER bound with !bindteam (the userbot acts in no other group)
+    async def team_put(self, chat_id: int, title: str) -> None:
+        await self.run("INSERT INTO team_chats VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title",
+                       (chat_id, title[:120], time.time()))
+
+    async def team_remove(self, chat_id: int) -> bool:
+        before = await self.team_list()
+        await self.run("DELETE FROM team_chats WHERE chat_id=?", (chat_id,))
+        return chat_id in before
+
+    async def team_list(self) -> dict:
+        rows = await self.run("SELECT chat_id, title FROM team_chats", (), many=True)
+        return {r["chat_id"]: r["title"] for r in rows or []}
 
     async def gh_add_repo(self, full_name: str) -> None:
         await self.run("INSERT OR IGNORE INTO gh_repos VALUES(?,?)", (full_name, time.time()))

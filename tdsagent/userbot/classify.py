@@ -12,7 +12,12 @@ from typing import Optional
 from .. import solvers
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
-_ANSWER = re.compile(r"/answer\s+([a-z0-9][a-z0-9-]{3,60})\b", re.I)
+_ANSWER = re.compile(r"/answer(?:@\w+)?\s+([a-z0-9][a-z0-9-]{3,60})\b", re.I)   # also "/answer@tdsiitmbot slug" (groups)
+_OWN_FRAGMENT = re.compile(r"\byour\s+fragment\s+(\d+)\s*[:=]\s*([0-9A-Za-z]{4,40})\b", re.I)
+_RELAY = re.compile(r"\bfragments?\b.*\b(1st-2nd|numerical order|numbered fragment)", re.I | re.S)
+_FORMAT_PARTS = re.compile(r"Format:\s*((?:\d+(?:st|nd|rd|th))(?:-\d+(?:st|nd|rd|th))+)", re.I)
+# a teammate's (or your own) fragment line in the team group, e.g. "Agent Relay: my fragment 1 is 3330A67E9477"
+FRAGMENT_LINE = re.compile(r"\bfragment\s*#?\s*(\d+)\s*(?:is|:|=|-)?\s*([0-9A-Fa-f]{6,40})\b", re.I)
 _DEADLINE = re.compile(r"Deadline:\s*(\d{1,2})\s+([A-Za-z]{3,9}),?\s+(\d{1,2}):(\d{2})\s*([ap]m)?\s*(IST)?", re.I)
 _MARKS = re.compile(r"\(?\b(\d+(?:\.\d+)?)\s+marks?\b\)?", re.I)
 _WITHIN = re.compile(r"within\s+(\d+)\s+minutes?", re.I)
@@ -30,9 +35,11 @@ class Parsed:
     title: str = ""
     marks: Optional[float] = None
     deadline: Optional[float] = None
-    sub: str = "general"            # gitblob | guess | group | general
+    sub: str = "general"            # gitblob | guess | group | relay | general
     buttons: list = field(default_factory=list)
     menu: dict = field(default_factory=dict)    # title -> status line
+    fragment: Optional[tuple] = None   # relay: (number, value) of YOUR fragment (private chat only)
+    parts: int = 3                     # relay: how many fragments make the answer
 
     def key(self, chat_id: int, msg_id: int) -> str:
         return f"slug:{self.slug}" if self.slug else f"test_agent:{chat_id}:{msg_id}"
@@ -91,7 +98,15 @@ def classify(text: str, buttons: Optional[list] = None) -> Parsed:
         p.slug = a[1].lower() if a else None
         p.deadline = parse_deadline(text)
         low = title.lower()
-        if solvers.try_solve(text) and solvers.try_solve(text)[0] == "gitblob":
+        if _RELAY.search(text):                       # Agent Relay: exchange fragments in the team group
+            p.sub = "relay"
+            f = _OWN_FRAGMENT.search(text)
+            p.fragment = (int(f[1]), f[2].upper()) if f else None
+            fm = _FORMAT_PARTS.search(text)
+            p.parts = fm[1].count("-") + 1 if fm else 3
+            if not p.title or p.title.lower().startswith("each of"):
+                p.title = "Agent Relay"
+        elif solvers.try_solve(text) and solvers.try_solve(text)[0] == "gitblob":
             p.sub = "gitblob"
         elif "guess" in low:
             p.sub = "guess"

@@ -30,7 +30,20 @@ python -m tdsagent.userbot run       # then deploy the same command on a VM/cont
 - Replies are `/answer <slug> VALUE` as a reply to the task message, or `/test_agent HASH`. One submission per question, ever (answer changes are limited).
 - Menus/results/reminders never trigger a reply. `/games` is checked every 30 min; only unattempted questions are opened.
 - **Guess and group tasks, low-confidence answers and anything odd become drafts.** Your Saved Messages shows the draft; reply `!send <key>` or `!skip <key>`.
-- Your commands (type in Saved Messages): `!status !stop !resume !list !send <key> !skip <key> !retry <key> !selftest !games`. `!stop` pauses everything and survives restarts.
+- Your commands (type in Saved Messages): `!status !stop !resume !list !send <key> !skip <key> !retry <key> !selftest !games !teams`. `!stop` pauses everything and survives restarts.
+- **P2 team group, found automatically**: on start the agent asks Telegram which groups you share with @tdsiitmbot
+  ("groups in common", not a scan of your chats) and picks the one whose name matches "P2 group: <name>" in the bot's
+  menu (or the only one). If it is not found yet, the first P2 message the bot posts in a group with that name binds it.
+  Several candidates and no name to decide? It asks you to type `!bindteam` inside the right group. `!teams` lists it;
+  `!unbindteam <id>` removes it for good (it is never auto-bound again). `AUTO_BIND_TEAM=0` turns discovery off.
+- **Agent Relay (team fragments)**: when your private relay message arrives, the agent posts "Agent Relay: my fragment N
+  is …" in the team group (a plain message, never a reply: a reply to the bot counts as an answer), collects teammates'
+  fragment lines, and submits `/answer@tdsiitmbot <slug> 1st-2nd-3rd` in the group once all parts are in. Typos that a
+  teammate corrects are handled (latest post wins); a post claiming *your* number, the wrong length or another group is
+  ignored. `AUTO_RELAY=0` makes both steps drafts.
+- **What is read in the team group**: @tdsiitmbot's messages, and teammates' messages matched ONLY against the fragment
+  pattern while a relay is open (never stored, logged or sent to an LLM). Other team tasks are answered as drafts
+  (`!send <key>`); `AUTO_TEAM=1` sends directly. No other group is ever read.
 - Deadlines are parsed (IST); the solver budget is the time left minus a margin, and expired tasks are reported, not answered.
 - Only one copy may run per session (file lock): never run it on your laptop and a server together.
 

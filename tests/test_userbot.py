@@ -65,8 +65,8 @@ class FakeGW:
     def __init__(self):
         self.sent, self.clicked, self.notes = [], [], []
 
-    async def send(self, text, reply_to=None):
-        self.sent.append((text, reply_to))
+    async def send(self, text, reply_to=None, chat=None):
+        self.sent.append((text, reply_to) if chat is None else (text, reply_to, chat))
 
     async def click(self, msg_id, text):
         self.clicked.append((msg_id, text)); return True
@@ -74,8 +74,13 @@ class FakeGW:
     async def notify(self, text):
         self.notes.append(text)
 
-    async def recent(self, limit):
-        return list(getattr(self, "inbox", []))
+    async def team_texts(self, chat, limit):
+        return list(reversed(getattr(self, "team_chat", [])))     # newest first, like Telegram
+
+    async def recent(self, limit, chat=None):
+        if chat is None:
+            return list(getattr(self, "inbox", []))
+        return [m for m in getattr(self, "team_inbox", []) if m.chat_id == chat]
 
 
 def engine(tmp_path, llm=None, now=None, **kw):

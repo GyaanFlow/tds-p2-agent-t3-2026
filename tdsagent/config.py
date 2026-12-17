@@ -109,6 +109,9 @@ class Settings:
     status_chat: str = "me"        # where the userbot reports and takes !commands ("me" = Saved Messages)
     auto_general: bool = True      # auto-submit general tool tasks
     auto_guess: bool = False       # guess/group tasks wait for your !send by default
+    auto_team: bool = False        # answers inside a bound team group wait for your !send by default
+    auto_relay: bool = True        # Agent Relay: share your fragment + submit the combined code automatically
+    auto_bind_team: bool = True    # find the P2 team group by itself (groups shared with the bot + the menu's group name)
     min_confidence: float = 0.6
     deadline_margin: float = 45.0
     discovery_minutes: int = 30
@@ -164,6 +167,9 @@ class Settings:
             status_chat=os.getenv("STATUS_CHAT", "me"),
             auto_general=os.getenv("AUTO_GENERAL", "1") == "1",
             auto_guess=os.getenv("AUTO_GUESS", "0") == "1",
+            auto_team=os.getenv("AUTO_TEAM", "0") == "1",
+            auto_relay=os.getenv("AUTO_RELAY", "1") == "1",
+            auto_bind_team=os.getenv("AUTO_BIND_TEAM", "1") == "1",
             min_confidence=_float("MIN_CONFIDENCE", 0.6),
             deadline_margin=_float("DEADLINE_MARGIN", 45.0),
             discovery_minutes=_int("DISCOVERY_MINUTES", 30),
