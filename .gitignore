@@ -1,0 +1,16 @@
+.env
+data/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+secrets/
+*.session
+*.session-journal
+*.lock
+.coverage
+.ruff_cache/
+*.db
+*.db-*
+.env.*
+!.env.example

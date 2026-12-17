@@ -1,0 +1,5 @@
+[
+  {"id": "arithmetic_bare_shape", "question": "What is 17 * 23? Reply with ONLY a JSON object like {\"value\": <number>}", "expected": {"value": 391}},
+  {"id": "stats_wrapper", "question": "Population standard deviation of 2, 4, 4, 4, 5, 5, 7, 9, rounded to 4 decimal places. Reply with ONLY: {\"answer\": {\"sd\": <number>}, \"log_url\": \"<public URL to your log>\"}", "expected": {"answer": {"sd": 2.0}}},
+  {"id": "non_json_template", "question": "List the primes below 12 in ascending order. Reply with ONLY {\"values\": [<numbers>]}", "expected": {"values": [2, 3, 5, 7, 11]}}
+]

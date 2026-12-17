@@ -1,0 +1,145 @@
+# TDS Agent
+
+A multi-tenant, owner-gated Telegram bot that solves IIT Madras *Tools in Data Science* questions with a
+deterministic-solver registry first and a sandboxed code-executing agent second, then verifies the answer.
+Design basis and sources: [RESEARCH.md](RESEARCH.md).
+
+## Three ways to run it (one codebase)
+| `MODE` | Who it is for | Behaviour |
+|---|---|---|
+| `personal` | **Open-source self-deploy**: anyone forks the repo and runs their own agent | Only `ADMIN_IDS` can talk to it; everyone else is ignored silently |
+| `saas` | **You, as operator**: a hosted agent for many students | Email/name registration, owner approval card, per-user quotas, optional own-token, `/wrong` retries |
+| `grader` | A bot a **grader** messages (TDS P1 style) | Exactly one bare-JSON reply per message, reply template parsed from the question, hard budget, public `log_url`, history cleared per question |
+
+Fork -> set 3 secrets -> deploy: that is the whole self-host story (see "Deploy").
+
+## P2 userbot: the agent that works while you sleep (self-host, your own account)
+TDS Project 2 needs an agent that reads `@tdsiitmbot` and replies **from your Telegram account**. A Bot API bot cannot do
+that, so this is a separate runner on the same brain. It is deliberately self-hosted: the course says never share session
+files or sign-in codes, so this project will not host anyone else's login.
+
+```powershell
+pip install -r requirements.txt -r requirements-userbot.txt
+# fill TG_API_ID / TG_API_HASH / LLM key (and optionally GITHUB_TOKEN) in .env, then load it into your shell
+python -m tdsagent.userbot login     # YOU type the phone + code in your own terminal; nothing is logged
+python -m tdsagent.userbot run       # then deploy the same command on a VM/container so it runs 24/7
+```
+- Exact solvers: git-blob hash tasks ("Agent, are you awake?" and `/test_agent`) are computed with the same SHA-1 as `git hash-object` (verified against real git in the tests), no LLM involved.
+- Replies are `/answer <slug> VALUE` as a reply to the task message, or `/test_agent HASH`. One submission per question, ever (answer changes are limited).
+- Menus/results/reminders never trigger a reply. `/games` is checked every 30 min; only unattempted questions are opened.
+- **Guess and group tasks, low-confidence answers and anything odd become drafts.** Your Saved Messages shows the draft; reply `!send <key>` or `!skip <key>`.
+- Your commands (type in Saved Messages): `!status !stop !resume !list !send <key> !skip <key> !retry <key> !selftest !games`. `!stop` pauses everything and survives restarts.
+- Deadlines are parsed (IST); the solver budget is the time left minus a margin, and expired tasks are reported, not answered.
+- Only one copy may run per session (file lock): never run it on your laptop and a server together.
+
+### GitHub tasks
+Put a **test** token with minimal scope (e.g. `public_repo`) in `.env` as `GITHUB_TOKEN`, typed by you, never pasted into a chat.
+The token lives only in a trusted gateway (`githubgw.py`): the agent's code and the LLM never see it. The agent can create public repos
+and write files **only in repos it created itself**; your existing repos can't be touched, nothing can be deleted, and every write is
+secret-scanned. Revoke the token when P2 ends.
+
+## LLM providers: GPT, Claude, AIPipe and more
+Set any of `AIPIPE_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`.
+- **Fallback**: with several set, a provider that fails, rate-limits (429) or is overloaded (5xx / Claude 529) is skipped and the next one answers.
+  Comma-separated keys (`OPENAI_API_KEY=k1,k2`) rotate within a provider.
+- **Cheap first, strong when unsure**: every task starts on the cheap model (default `gpt-4.1-mini` / `claude-haiku-5-5`).
+  Only if the answer looks uncertain (confidence < 0.8) is the strong model (`gpt-4.1` / `claude-opus-5-5`) asked once:
+  if it agrees, confidence goes up; if it disagrees, its answer wins. `/careful` uses the strong model from the start.
+  Strong models are also the last-resort fallback when every cheap model is down.
+- **Claude** uses the official `anthropic` SDK (Messages API). On Opus/Sonnet 5.5 the server-side refusal fallback is on
+  (`ANTHROPIC_FALLBACK=0` turns it off). Effort defaults to `medium` (`ANTHROPIC_EFFORT`).
+- **AIPipe**: `AIPIPE_MODEL` uses the OpenAI route; `AIPIPE_OPENROUTER_MODEL` uses the OpenRouter route with the same token (e.g. a Claude model).
+- **Students' own keys**: `/token` accepts an AIPipe token, an OpenAI key (`sk-...`) or a Claude key (`sk-ant-...`); it is tried first.
+- Model names are plain settings (`OPENAI_MODEL`, `ANTHROPIC_STRONG_MODEL`, ...): change them when providers release new models.
+
+## Extra tools the agent can use
+- **Vision**: `LOOK: image.png` shows an image to a vision-capable model (providers without image support are skipped).
+- **GitHub** (`GITHUB_TOKEN`, minimal-scope test token; works in the Telegram bot and the userbot): create public repos, put files,
+  `commit_files` for ONE atomic commit with commit-pinned permalinks, and `enable_pages` / `pages_status` to deploy a static site on
+  GitHub Pages (branch or Actions workflow). Writes only to repos the agent created; every commit is scanned for secrets.
+- **Named secret variables**: `SANDBOX_ENV_PASS=NAME1,NAME2` lets agent code read only those variables; their values are redacted everywhere.
+- **Feedback loops**: the prompt makes the agent read per-item scores, fix exactly what was wrong and resubmit within allowed attempts.
+
+(GA6 exam-window support, the watcher and browser chart extraction, was moved out of this repo for a separate future project.)
+## Newer techniques built in (2026 research round)
+- **File analyzer first** (DS-STAR idea): attached and downloaded data files are profiled in the sandbox (columns, row counts, samples) before the model plans.
+- **Context clearing**: old tool outputs are replaced by stubs once the transcript grows, so long tasks do not drown in output.
+- **Observable confidence**: an answer whose numbers appear in no tool output, or a run with many failed executions, is treated as uncertain and triggers the 3-run vote.
+- **Self-improving memory with utility**: past approaches carry win/loss counts; duds sink and are pruned.
+- **Injection labelling**: suspicious instruction-like text in fetched pages is flagged to the model (in addition to the hard guards in SECURITY.md).
+Details and sources: [RESEARCH.md](RESEARCH.md) (round 3).
+
+**Railway (trial credit):** step-by-step in [deploy/railway.md](deploy/railway.md). One image, choose `APP_ROLE=bot | userbot`.
+
+## Reliability
+- **Catch-up sweep**: the userbot re-reads the bot chat on startup and every 2 minutes, so a task posted while it restarted is still handled (once).
+- **Edited questions** become drafts for you (`!send`), never an automatic second answer (P2 allows only 3 changes a day).
+- `.env` is loaded automatically from the working directory (real environment variables win).
+
+## How the agent solves hard problems
+1. **Exact solvers first** (`tdsagent/solvers/`): deterministic, free, zero hallucination.
+2. **Plan -> compute -> check -> answer** in a sandboxed code loop (CodeAct/ReAct), with a data playbook in the prompt
+   (probe APIs before guessing URLs, filter every dimension, check key uniqueness, retry slow sources).
+3. **Error recovery**: two failures in a row force a change of approach instead of blind patching.
+4. **Verification**: format checks + an LLM critic that can only *fix* when the fix passes the format check, plus
+   **adaptive compute**: one run normally; if confidence < 0.8, two more independent runs (different method) and a vote.
+5. **Experience memory** (`MEMORY_SCOPE`): working code approaches are stored (FTS5 search) and offered as untrusted
+   hints for similar questions; `/wrong` demotes a bad one and retries with the rejected answer excluded.
+6. **Provider failover** with breakers, jittered backoff, AIMD concurrency and multi-key rotation.
+7. **Measure it**: `python -m tdsagent.evalkit evals/questions.json --k 3` reports pass@1 and pass^k with the grader's own exact-match rule.
+   Add your own past questions to `evals/questions.json`.
+
+## How students use it (MODE=saas)
+1. Open your bot, `/start`, send their IITM email (validated by regex, one Telegram account per email) and name.
+2. You get an **Approve / Reject** card. Nobody can use the bot until you approve (`AUTO_APPROVE=0`).
+3. They send a question (text, or a file with a caption). They get a verified answer to submit themselves.
+   `/careful <q>` does 3 independent runs and a majority vote. `/token <key>` lets a student use their own
+   AIPipe token (encrypted at rest, their message is deleted).
+
+The bot never logs into a student's Telegram account and never talks to `@tdsiitmbot` for them.
+
+## Run locally
+```powershell
+pip install -r requirements.txt
+copy .env.example .env     # fill BOT_TOKEN, ADMIN_IDS, SECRET_KEY and at least one LLM key
+python -m pytest tests -q
+# load .env into your shell, then:
+uvicorn tdsagent.app:app_factory --factory --port 8080
+```
+Without `WEBHOOK_URL` it long-polls Telegram, so no public URL is needed.
+
+## Deploy (platform agnostic: it is one Docker image + env vars)
+| Target | Mode | Notes |
+|---|---|---|
+| **GCE e2-micro VM** (or any VPS) | polling | Simplest and most robust. `docker run -d --restart=always -v agent-data:/data --env-file .env <image>`. SQLite lives on the volume. |
+| **GCP Cloud Run** | webhook | Set `WEBHOOK_URL=https://<service>.run.app`, `WEBHOOK_SECRET`, `--min-instances=1 --max-instances=1 --cpu-boost`, `--no-cpu-throttling`, and mount a Cloud Storage/Filestore volume at `/data`, otherwise the user database resets on redeploy. Single instance only (SQLite). |
+| Render / Railway / Fly / HF Spaces (Docker) | either | Set env vars, attach a persistent disk at `/data`. HF Spaces uses port 7860: set `PORT=7860`. |
+
+Bot setup: create the bot with @BotFather, get your id from @userinfobot, put it in `ADMIN_IDS`.
+
+## Admin commands
+`/pending /approve <id> /reject <id> /block <id> /unblock <id> /limit <id> <n> /stats /health /broadcast <text>`
+Optional `GET /admin/stats` with `Authorization: Bearer $ADMIN_API_KEY`. Probes: `/healthz`, `/readyz`.
+
+## Grader mode notes
+Set `MODE=grader`, `PUBLIC_BASE_URL`, a persistent `LOG_DIR`, **one replica** (Telegram allows one poller), and keep the bot always up:
+a bot that is down during its grading wave scores zero. Test the contract with `pytest tests -k grader`.
+`log_url` is served unauthenticated at `/logs/<id>.jsonl` with secrets redacted, and pruned after `LOG_TTL_DAYS`.
+
+## Extending
+- **Deterministic solvers:** add a module to `tdsagent/solvers/` exporting `SOLVERS = [Solver(name, match, solve)]`
+  (see `hashing.py`). Exact, free, no LLM, runs before the agent.
+- **Providers:** any OpenAI-compatible endpoint via `CUSTOM_LLM_*`. Failover, circuit breakers, jittered backoff and
+  adaptive concurrency are built in; 401/403/429 never trip the shared breaker.
+
+## Security model and honest limits
+- Default-deny: private chats only, owner approval, per-user daily quota, one task at a time per user.
+- Code runs in a subprocess with scrubbed env, rlimits, wall-clock kill, and bubblewrap/`unshare -n` (no network) when
+  the host permits it. Check `/health` or logs: if the host forbids namespaces it falls back to a plain subprocess, which
+  has **no network isolation**. On shared/untrusted hosts prefer a VM or a platform sandbox (Cloud Run gVisor is fine).
+- The fetch tool validates every redirect hop against private/metadata ranges. DNS-rebinding between check and connect
+  is a residual risk.
+- Outgoing answers and tool output are scanned and redacted for keys/tokens. Prompt injection is mitigated, not solved:
+  the agent has no tools with external side effects (no messaging, no GitHub, no credentials in its environment).
+- Not verified here: live Telegram and live LLM calls (tested with fakes), and any real course question accuracy.
+  Run your own pass^k check on past questions before announcing it.

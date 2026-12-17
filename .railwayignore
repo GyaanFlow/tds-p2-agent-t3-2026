@@ -1,0 +1,17 @@
+# never ship secrets or local state into an image or a `railway up` upload
+.env
+.env.*
+!.env.example
+secrets/
+data/
+*.session
+*.session-journal
+*.lock
+*.db
+*.db-*
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage
+tests/
+evals/
