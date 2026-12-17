@@ -13,6 +13,8 @@ Design basis and sources: [RESEARCH.md](RESEARCH.md).
 
 Fork -> set 3 secrets -> deploy: that is the whole self-host story (see "Deploy").
 
+Licensed under the [MIT license](LICENSE).
+
 ## P2 userbot: the agent that works while you sleep (self-host, your own account)
 TDS Project 2 needs an agent that reads `@tdsiitmbot` and replies **from your Telegram account**. A Bot API bot cannot do
 that, so this is a separate runner on the same brain. It is deliberately self-hosted: the course says never share session
