@@ -13,19 +13,36 @@ Design basis and sources: [RESEARCH.md](RESEARCH.md).
 
 Fork -> set 3 secrets -> deploy: that is the whole self-host story (see "Deploy").
 
-## 🚀 Deploy the P2 agent in 30 minutes: [DEPLOY.md](DEPLOY.md)
-Step by step, written for beginners, with a fix for every problem we hit. In short:
-1. Fork this repo, install Python, then `pip install -r requirements.txt -r requirements-userbot.txt`.
-2. Put `TG_API_ID`, `TG_API_HASH` and one AI key in `.env` (**AIPipe is free for IITM**:
-   https://aipipe.org/login). Run `python scripts/check_env.py` until it says `ALL OK`.
-3. **Log in once on your PC:** `python -m tdsagent.userbot login --string`. The session string goes to your
-   clipboard (never printed).
-4. On Railway: deploy your fork, then add the variable **`TG_SESSION_STRING`** (Ctrl+V), plus `APP_ROLE=userbot` and
-   your keys. Add a volume at `/data`.
-5. Saved Messages shows **🟢 online**. Send `!selftest` and wait for **🧪✅ Live test PASSED**.
+## 🚀 Deploy the P2 agent: start here
+**New to this? Follow [DEPLOY.md](DEPLOY.md).** It takes about 30 minutes, needs no coding, and tells you after every step
+how to know it worked.
 
-The session string lives in Railway Variables, so **redeploys never log you out**, and you never have to type a
-Telegram code into a server console.
+You need these values, and the guide shows where to get each one:
+
+| Railway variable | What it is | Where it comes from |
+|---|---|---|
+| `TG_API_ID` and `TG_API_HASH` | your Telegram API keys | https://my.telegram.org |
+| `AIPIPE_TOKEN` | the AI key, free for IITM students | https://aipipe.org/login |
+| `TG_SESSION_STRING` | your Telegram login as one long text | the small script below |
+| `APP_ROLE` | always `userbot` | type it |
+
+**Make the session string** on your own computer (Windows PowerShell; it only needs [Python](https://www.python.org/downloads)):
+```powershell
+python -m pip install telethon
+```
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/GyaanFlow/tds-p2-agent-t3-2026/main/scripts/make_session.py -OutFile make_session.py
+```
+```powershell
+python make_session.py
+```
+It asks for your API id, API hash, phone number and the code from your Telegram app, then copies the string to your
+clipboard. Paste it into Railway as `TG_SESSION_STRING` and click **Deploy**. Because it lives in Railway Variables,
+**redeploys never log you out**. ([See the code](scripts/make_session.py), or the [Mac/Linux commands](DEPLOY.md#step-5-make-your-telegram-session-string-8-min).)
+
+⚠️ The session string opens your whole Telegram account. Never send it to anyone, and run only one copy of the agent.
+
+When it's running, send `!selftest` in Telegram's Saved Messages and wait for **🧪✅ Live test PASSED**.
 
 Licensed under the [MIT license](LICENSE).
 
@@ -36,8 +53,9 @@ files or sign-in codes, so this project will not host anyone else's login.
 
 ```powershell
 pip install -r requirements.txt -r requirements-userbot.txt
-# fill TG_API_ID / TG_API_HASH / LLM key (and optionally GITHUB_TOKEN) in .env (read from this folder automatically)
-python -m tdsagent.userbot login --string   # RECOMMENDED: session string to clipboard -> Railway variable TG_SESSION_STRING
+copy .env.example .env                      # fill in part 1: TG_API_ID, TG_API_HASH and one AI key
+python scripts/check_env.py                 # checks every key for free
+python -m tdsagent.userbot login --string   # same result as scripts/make_session.py, but reads .env
 python -m tdsagent.userbot login            # or: a session FILE (for your own VM with a persistent disk)
 python -m tdsagent.userbot run              # runs the agent here (only if it is not running on a server too)
 ```
@@ -210,7 +228,7 @@ The bot never logs into a student's Telegram account and never talks to `@tdsiit
 ## Run locally
 ```powershell
 pip install -r requirements.txt
-copy .env.example .env     # fill BOT_TOKEN, ADMIN_IDS, SECRET_KEY and at least one LLM key
+copy .env.example .env     # set APP_ROLE=bot, one AI key, and in part 3 remove the # from BOT_TOKEN, ADMIN_IDS, SECRET_KEY and fill them
 python -m pytest tests -q
 # load .env into your shell, then:
 uvicorn tdsagent.app:app_factory --factory --port 8080

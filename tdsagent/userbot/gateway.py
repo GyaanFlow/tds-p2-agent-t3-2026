@@ -362,6 +362,10 @@ def login(cfg, as_string: bool = False) -> None:
     variable TG_SESSION_STRING. Use it when the server console cannot take typing. The string is full access to your
     account: paste it only into Railway Variables, never into a chat, file in git, or screenshot."""
     from telethon.sync import TelegramClient
+    try:
+        asyncio.get_event_loop()
+    except RuntimeError:                       # Python 3.14+: no loop is created for us any more
+        asyncio.set_event_loop(asyncio.new_event_loop())
     if as_string:
         from telethon.sessions import StringSession
         c = TelegramClient(StringSession(), cfg.tg_api_id, cfg.tg_api_hash)

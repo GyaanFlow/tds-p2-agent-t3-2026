@@ -1,5 +1,7 @@
 # First real run: checklist
 
+New here? Use [DEPLOY.md](DEPLOY.md) instead. This is the longer checklist for people who also test the code.
+
 Stop at the first failed step and fix it before moving on. Never paste keys, tokens, sign-in values or Telegram codes into any chat.
 
 ## A. Prepare (10 min)
@@ -7,13 +9,13 @@ Stop at the first failed step and fix it before moving on. Never paste keys, tok
 - [ ] Get `TG_API_ID` / `TG_API_HASH` at https://my.telegram.org -> API development tools.
 - [ ] Get at least one LLM key: **AIPipe is free for IITM** (https://aipipe.org/login, token starts with `eyJ`), or
       OpenAI / Claude. Two is better (automatic failover).
-- [ ] `copy .env.example .env`, fill the values yourself in Notepad as `NAME=value` (one line per name).
+- [ ] `copy .env.example .env`, fill in part 1 yourself in Notepad as `NAME=value` (one line per name).
 - [ ] `python scripts/check_env.py` says `ALL OK` (it tests every key for free and never logs in to Telegram).
 - [ ] Check `.gitignore` covers `.env`, `secrets/`, `*.session`. Do not commit them.
 
 ## B. Login and free test (15 min)
-- [ ] Going to Railway (recommended)? Follow [DEPLOY.md](DEPLOY.md) steps 5-7: `python -m tdsagent.userbot login --string`
-      on your PC, paste into Railway Variables as `TG_SESSION_STRING`, and do the checks below on the server copy.
+- [ ] Going to Railway (recommended)? Follow [DEPLOY.md](DEPLOY.md) steps 4-7: `python scripts/make_session.py`
+      on your PC, paste into Railway Variables as `TG_SESSION_STRING`, click **Deploy**, and do the checks below on the server copy.
       Do NOT also run it on your PC.
 - [ ] Running on this PC only? In YOUR terminal (from this folder, so `.env` is found automatically):
       `python -m tdsagent.userbot login` (type phone + code there; nothing is logged), then `python -m tdsagent.userbot run`.
@@ -23,9 +25,11 @@ Stop at the first failed step and fix it before moving on. Never paste keys, tok
 - [ ] Send `!stop` then check `!status` says PAUSED, then `!resume`. (Confirms your kill switch works.)
 - [ ] Check `/games` was refreshed and nothing graded/completed was opened (Saved Messages lists any "Opened ..." lines).
 
-## C. Draft safety check (5 min)
-- [ ] When a guess/group question next appears, confirm it arrives as a DRAFT in Saved Messages and nothing is sent until you reply `!send <key>`.
-- [ ] Read the draft critically; the guess logic is unverified on real questions.
+## C. Draft check (5 min)
+- [ ] By default (`AUTONOMY=full`) it answers by itself. Only uncertain answers become drafts in Saved Messages, and it sends
+      those itself too if you don't reply in time (`!hold <key>` stops one).
+- [ ] Want to confirm every uncertain type yourself first? Send `!auto assist`, then `!send <key>` per draft.
+- [ ] Read the first few answers critically: guesses can be wrong.
 
 ## D. Run it 24/7 (30 min)
 - [ ] Railway: [DEPLOY.md](DEPLOY.md). The login is the `TG_SESSION_STRING` variable, so redeploys keep you logged in.

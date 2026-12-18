@@ -48,7 +48,8 @@ def load_dotenv(path: str | None = None) -> int:
         if v and v[0] in "\"'" and v.count(v[0]) >= 2:
             v = v[1:v.index(v[0], 1)]
         else:
-            v = v.split(" #", 1)[0].strip()
+            # `NAME=   # note` is an empty value, not the note itself (a half-filled .env.example must stay harmless)
+            v = re.split(r"\s#|^#(?=\s|$)", v, maxsplit=1)[0].strip()
         if k and k.replace("_", "").isalnum() and v != "":
             found[k] = v                        # a name listed twice: the LAST value wins (usual .env rule)
     for k, v in found.items():
@@ -196,9 +197,9 @@ class Settings:
             burst_per_min=_int("BURST_PER_MIN", 6),
             bot_username=os.getenv("BOT_USERNAME", "tdsiitmbot").lstrip("@"),
             tg_api_id=_int("TG_API_ID", 0),
-            tg_api_hash=os.getenv("TG_API_HASH", ""),
+            tg_api_hash=os.getenv("TG_API_HASH", "").strip(),
             tg_session=os.getenv("TG_SESSION", "secrets/tg"),
-            tg_session_string=os.getenv("TG_SESSION_STRING", "").strip(),
+            tg_session_string="".join(os.getenv("TG_SESSION_STRING", "").split()).strip("\"'"),   # forgive pasted quotes/line breaks
             status_chat=os.getenv("STATUS_CHAT", "me"),
             auto_general=os.getenv("AUTO_GENERAL", "1") == "1",
             auto_guess=os.getenv("AUTO_GUESS", "0") == "1",

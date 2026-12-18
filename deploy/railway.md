@@ -1,40 +1,47 @@
-# Deploy on Railway (trial: $5 one-time credit, 30 days, 1 GB RAM cap)
+# Railway notes
 
-## What to run on $5
-Run **one service** with `APP_ROLE=userbot`: the P2 agent on your Telegram account.
-A second service (`APP_ROLE=bot`, the SaaS bot for other students) roughly doubles the cost; add it later on a paid plan.
+**Deploying for the first time? Use [../DEPLOY.md](../DEPLOY.md)**, the step-by-step guide. This page is the short version
+plus the background.
 
-Rough cost (Railway list prices: $10 per GB-month RAM, $20 per vCPU-month, $0.15 per GB-month volume):
-an idle-ish agent at 0.25-0.4 GB RAM and a little CPU is about $3-5/month, so $5 should cover the 30-day trial
-for ONE service. Check **Usage** in the dashboard after day 1 and extrapolate. After the trial ends the free plan sleeps
-idle services, which a userbot cannot survive; keeping it always-on means the Hobby plan ($5/month incl. $5 usage).
+## Plans (Railway docs, December 2026)
+- **Trial:** $5 once, 30 days, 1 GB RAM. **Free:** $5 of usage every month, 0.5 GB RAM, idle services sleep.
+  **Hobby:** $5/month including $5 of usage, always on.
+- The agent sends Telegram traffic all the time, so the Free plan should keep it awake (sleep needs 5-10 minutes without
+  outbound traffic). We have not tested it there. Use `SANDBOX_MEM_MB=256` on 0.5 GB.
+- Run **one** service with `APP_ROLE=userbot`. A second one (`APP_ROLE=bot`) roughly doubles the usage. Check **Usage**
+  after day 1.
 
-## Steps
-**Beginner? Use [../DEPLOY.md](../DEPLOY.md)**: the same steps with every click spelled out and a troubleshooting
-table. Short version:
-
-1. **Log in on your PC, not on the server:** `python -m tdsagent.userbot login --string` (needs only `TG_API_ID` /
-   `TG_API_HASH` in `.env`). The session string is copied to your clipboard and never printed.
-2. Railway -> **New Project -> Deploy from GitHub repo** -> your fork. (CLI alternative: `railway init`, then
-   `railway up`. The upload skips `.env`, `secrets/`, `data/` and session files via `.railwayignore`.)
-3. **Variables**: first `TG_SESSION_STRING` = Ctrl+V (then clear your clipboard), then in the Raw editor (type the
-   values yourself, never paste them into a chat):
+## Short version
+1. Railway -> **New Project -> Deploy from GitHub repo** -> your fork. The first run crashes (no settings yet): normal.
+   (CLI alternative: `railway init`, then `railway up`; `.railwayignore` keeps `.env`, `secrets/` and session files out.)
+2. **Variables -> RAW Editor** (your own values; don't put comments after a value):
    ```
    APP_ROLE=userbot
-   RAILWAY_RUN_UID=0            # volume is mounted as root; the entrypoint fixes ownership, then drops to a non-root user
-   TG_API_ID=...                # from my.telegram.org
-   TG_API_HASH=...
-   AIPIPE_TOKEN=...             # free for IITM (aipipe.org/login); and/or OPENAI_API_KEY, ANTHROPIC_API_KEY (two+ = failover)
-   GITHUB_TOKEN=...             # optional: fine-grained TEST token for GitHub / GitHub Pages tasks
-   SANDBOX_ISOLATION=process    # Railway containers cannot create sandbox namespaces; skips a failed attempt per run
-   SANDBOX_MEM_MB=512           # keep agent code well under the 1 GB trial cap
-   RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0   # never run the old and new deploy together (one login = one copy)
+   TG_API_ID=PUT_YOUR_API_ID_HERE
+   TG_API_HASH=PUT_YOUR_API_HASH_HERE
+   AIPIPE_TOKEN=PUT_YOUR_AIPIPE_TOKEN_HERE
+   SANDBOX_ISOLATION=process
+   SANDBOX_MEM_MB=512
+   RAILWAY_RUN_UID=0
+   RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0
+   RAILWAY_DEPLOYMENT_DRAINING_SECONDS=10
    ```
-4. **Volume** mounted at `/data`: keeps the database (answered tasks, drafts, team group) across redeploys. The
-   login does NOT depend on it when you use `TG_SESSION_STRING`.
-5. **Settings -> Deploy**: keep Serverless / App Sleeping **off**, replicas **1**. (`railway.json` already sets this.)
-6. Saved Messages shows **🟢 TDS P2 agent online**. Then `!status` and `!selftest` (wait for 🧪✅ Live test PASSED).
+   - `SANDBOX_ISOLATION=process`: Railway containers can't create sandbox namespaces.
+   - `RAILWAY_RUN_UID=0`: the volume is mounted as root; the entrypoint fixes ownership, then drops to a normal user.
+   - The last two: never two copies on one login, and 10 s for the old copy to disconnect.
+   - Optional: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (backup AI), `GITHUB_TOKEN` (GitHub tasks), `STATUS_TOKEN` (dashboard).
+3. **Volume** at `/data`: keeps answered tasks, drafts and the team group across redeploys.
+4. On your PC: `python scripts/make_session.py` (needs only `pip install telethon`). Paste the result as `TG_SESSION_STRING`.
+5. Click **Deploy** in the "changes" banner. Railway only applies variable and volume changes after that click.
+6. Saved Messages shows **🟢 TDS P2 agent online**. Then `!status` and `!selftest`.
 
+## About `railway.json`
+Railway has deprecated this file: **new services ignore it**, and services that already use it stop reading it on 2027-01-01
+([docs](https://docs.railway.com/config-as-code)). Nothing in the guide depends on it. The `Dockerfile` is found by
+itself, Railway's default is already to restart on failure, and the overlap and draining times are set as variables.
+In **Settings**, check that Serverless is off and Replicas is 1.
+
+## Why a session string
 Why the session string and not a login on the server: the Railway web console sometimes can't take typing (the
 login stopped at the phone prompt for us), and a session FILE without a volume is gone after every redeploy. The
 string lives in Variables, so neither problem can happen. Fallback if you really want the file: add the volume first,
@@ -48,9 +55,7 @@ the logs say the login was refused ("two copies" / "no longer valid"), make a ne
 The agent does not need a URL. If you want one: **Settings -> Networking -> Generate Domain**, and add a variable
 `STATUS_TOKEN` (24+ random characters, e.g. `python -c "import secrets;print(secrets.token_urlsafe(32))"`).
 - `https://<your-app>.up.railway.app/healthz` is public and shows only ok / Telegram connected / uptime.
-- `https://<your-app>.up.railway.app/` asks for the token, then shows: running/paused, Telegram, last live test, team
-  group, task counts, the last 15 tasks with their answers, AI provider state; buttons: run live test, check missed
-  messages, pause/resume.
+- `https://<your-app>.up.railway.app/` asks for the token, then opens the control room described below.
 - Scripts: `curl -H "Authorization: Bearer $TOKEN" https://<your-app>.up.railway.app/api/status`,
   and `curl -X POST -H "Authorization: Bearer $TOKEN" .../api/selftest`.
 - Never shown: keys, tokens, the session, phone number, question texts. No token set = only `/healthz` exists.
@@ -60,7 +65,8 @@ The agent does not need a URL. If you want one: **Settings -> Networking -> Gene
 - Optional variables (the defaults ARE the recommended hands-off setup): `AUTONOMY=full|assist`, `FALLBACK_MINUTES=30`,
   `FALLBACK_IDLE_MINUTES=120`, `AUTO_RETRY=1`, `SELFTEST_DAILY=23:00`, `DIGEST_DAILY=08:00`, `START_DELAY=25`, `HISTORY_MESSAGES=80`, `HISTORY_TEAMMATES=1`, `AGREEMENT_RULE=...`. All of them can also be
   changed live with `!set` in Saved Messages or on the status page.
-- Before you log in (the "No Telegram session yet" phase) the URL answers 502: nothing runs yet.
+- While `TG_SESSION_STRING` is missing the URL answers 502: nothing runs yet.
+- After adding `STATUS_TOKEN` or any other variable, click **Deploy**.
 
 ## Why "one copy" matters (AuthKeyDuplicatedError)
 Telegram permanently kills a login that is used from two places at the same moment. On Railway this can happen during
