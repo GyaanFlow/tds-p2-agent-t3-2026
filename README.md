@@ -23,22 +23,19 @@ You need these values, and the guide shows where to get each one:
 |---|---|---|
 | `TG_API_ID` and `TG_API_HASH` | your Telegram API keys | https://my.telegram.org |
 | `AIPIPE_TOKEN` | the AI key, free for IITM students | https://aipipe.org/login |
-| `TG_SESSION_STRING` | your Telegram login as one long text | the small script below |
+| `TG_SESSION_STRING` | your Telegram login as one long text | the Colab button below |
 | `APP_ROLE` | always `userbot` | type it |
 
-**Make the session string** on your own computer (Windows PowerShell; it only needs [Python](https://www.python.org/downloads)):
-```powershell
-python -m pip install telethon
-```
-```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/GyaanFlow/tds-p2-agent-t3-2026/main/scripts/make_session.py -OutFile make_session.py
-```
-```powershell
-python make_session.py
-```
-It asks for your API id, API hash, phone number and the code from your Telegram app, then copies the string to your
-clipboard. Paste it into Railway as `TG_SESSION_STRING` and click **Deploy**. Because it lives in Railway Variables,
-**redeploys never log you out**. ([See the code](scripts/make_session.py), or the [Mac/Linux commands](DEPLOY.md#step-5-make-your-telegram-session-string-8-min).)
+**Make the session string in your browser, with nothing to install:**
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/GyaanFlow/tds-p2-agent-t3-2026/blob/main/notebooks/make_session.ipynb)
+
+Press **Run ▶**, answer the questions (API id, API hash, phone number, and the code from your Telegram app), then click **Copy
+session string**. Paste it into Railway as `TG_SESSION_STRING` and click **Deploy**. Because it lives in Railway Variables,
+**redeploys never log you out**.
+
+Prefer your own computer? Use the [backup method](DEPLOY.md#backup-make-it-on-your-own-computer)
+([script](scripts/make_session.py)).
 
 ⚠️ The session string opens your whole Telegram account. Never send it to anyone, and run only one copy of the agent.
 

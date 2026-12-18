@@ -1,7 +1,7 @@
 # Deploy your own P2 agent, step by step
 
 You'll put an agent on the internet that answers `@tdsiitmbot` from **your** Telegram account, even while you sleep
-and your computer is off. You don't need to know how to code. You'll copy, paste and click.
+and your computer is off. You don't need to know how to code. You'll copy, paste and click, all in your browser.
 
 **Time:** about 30 minutes. **Cost:** free to start ([details](#what-does-it-cost)).
 
@@ -11,7 +11,7 @@ and your computer is off. You don't need to know how to code. You'll copy, paste
 | [2](#step-2-get-your-telegram-api-id-and-hash-5-min) | Get your Telegram API id and hash | browser |
 | [3](#step-3-get-a-free-ai-key-2-min) | Get a free AI key | browser |
 | [4](#step-4-set-up-railway-8-min) | Set up Railway | browser |
-| [5](#step-5-make-your-telegram-session-string-8-min) | Make your Telegram session string | your computer |
+| [5](#step-5-make-your-telegram-session-string-8-min) | Make your Telegram session string | browser (Google Colab) |
 | [6](#step-6-start-it-2-min) | Start it | browser |
 | [7](#step-7-test-it-2-min) | Test it | Telegram |
 
@@ -19,7 +19,7 @@ If something goes wrong, stop and look in [Problems and fixes](#problems-and-fix
 
 > **Three safety rules**
 > 1. **Never send your keys, codes, password or session string to anyone**: not to a friend, a WhatsApp group, or an AI
->    chat. They go only into your own computer and your own Railway page.
+>    chat. Type them only into the pages this guide names.
 > 2. **Your session string opens your whole Telegram account.** Treat it like your password.
 > 3. **Run only one copy.** When the agent runs on Railway, don't also start it on your computer.
 
@@ -80,39 +80,19 @@ Railway is the computer on the internet that runs your agent.
 ✅ **Done when** Variables lists your settings and the box shows a volume. **Don't click Deploy yet.** One setting is missing.
 
 ## Step 5: Make your Telegram session string (8 min)
-The agent needs to log in to Telegram as you. You log in **once, on your computer**, and a small script turns that
-login into one long line of text: the **session string**. Railway keeps it, so you stay logged in after every restart.
+The agent needs to log in to Telegram as you. You log in **once**, and a small program turns that login into one long
+line of text: the **session string**. Railway keeps it, so you stay logged in after every restart.
 
-**5.1 Install Python.** Get it from https://www.python.org/downloads. On Windows, tick **"Add python.exe to PATH"** on the
-first screen of the installer.
+You do this in **Google Colab**, a free Google page that runs the code for you. **There's nothing to install.**
 
-**5.2 Open a terminal.** Windows: press the Start key, type `powershell`, press Enter. Mac: open **Terminal**.
+**5.1 Open it.** Click this button and sign in with your Google account:
 
-**5.3 Copy these lines one at a time** and press Enter after each.
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/GyaanFlow/tds-p2-agent-t3-2026/blob/main/notebooks/make_session.ipynb)
 
-Windows:
-```powershell
-python -m pip install telethon
-```
-```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/GyaanFlow/tds-p2-agent-t3-2026/main/scripts/make_session.py -OutFile make_session.py
-```
-```powershell
-python make_session.py
-```
+**5.2 Press the round Run ▶ button.** Google warns that the notebook comes from GitHub. Check that it names
+`GyaanFlow/tds-p2-agent-t3-2026`, then click **Run anyway**.
 
-Mac or Linux:
-```bash
-python3 -m pip install telethon
-```
-```bash
-curl -fsSLO https://raw.githubusercontent.com/GyaanFlow/tds-p2-agent-t3-2026/main/scripts/make_session.py
-```
-```bash
-python3 make_session.py
-```
-
-**5.4 Answer the questions:**
+**5.3 Answer the questions** and press Enter after each one:
 
 | It asks | You type |
 |---|---|
@@ -122,46 +102,37 @@ python3 make_session.py
 | `4. Code` | the code that just arrived **in your Telegram app** |
 | `5. Two-step password` | only asked if you set one. Nothing shows while you type: that's normal |
 
-Telegram warns you not to give the code to anyone. Typing it into your own computer is fine; sending it to a person is not.
+Telegram warns you not to give the code to anyone. Typing it into this page yourself is how you log in; sending it to a
+person is never OK. Telegram may also tell you about a new login from another country: that's Google's computer.
 
-**5.5 Put it in Railway.** The script says **DONE** and has already copied the string for you. Don't copy anything else now.
-1. Go to Railway -> your agent -> **Variables** -> **New Variable**.
-2. Type this as the name:
+**5.4 Put it in Railway.**
+1. Click **📋 Copy session string**.
+2. Go to Railway -> your agent -> **Variables** -> **New Variable**. Type this as the name:
    ```
    TG_SESSION_STRING
    ```
 3. Click the value box, press **Ctrl+V** (Mac: **Cmd+V**), and click **Add**.
-4. Go back to the terminal and press **Enter**. The script empties your clipboard.
-   If you use Windows clipboard history, also press **Win+V** and choose **Clear all**.
+4. Go back to Colab, click the input box and press **Enter**. It wipes the page and deletes the temporary computer.
+5. Copy any other word, so the string leaves your clipboard. If you use Windows clipboard history, also press **Win+V** and
+   choose **Clear all**.
 
 ✅ **Done when** `TG_SESSION_STRING` is in the Variables list.
 
-<details>
-<summary><b>See the script's code</b> (so you know what you're running)</summary>
+**Colab not working, or you'd rather not log in on Google's computer?** Use the
+[backup method on your own computer](#backup-make-it-on-your-own-computer).
 
-It talks only to Telegram and saves nothing to disk. You can also copy this into a file named `make_session.py`
-instead of downloading it.
+<details>
+<summary><b>See the Colab code</b></summary>
+
+Use the button above instead of pasting this into an empty notebook: ours is set so that Google doesn't save the output.
 
 ```python
-"""Make your Telegram session string (the value of TG_SESSION_STRING in Railway).
-
-    python -m pip install telethon
-    python make_session.py
-
-Run it on YOUR OWN computer. It talks only to Telegram and saves nothing to disk.
-The session string is full access to your Telegram account: paste it only into Railway Variables.
-"""
-import asyncio
-import getpass
-import re
-import subprocess
-import sys
-
-try:
-    from telethon import TelegramClient, errors
-    from telethon.sessions import StringSession
-except ImportError:
-    sys.exit("Telethon is missing. Run this first:  python -m pip install telethon")
+#@title ▶ Press the round Run button on the left, then answer the questions below
+%pip install -q telethon
+import getpass, html, re
+from IPython.display import HTML, clear_output, display
+from telethon import TelegramClient, errors
+from telethon.sessions import StringSession
 
 
 def ask(question, pattern, hint):
@@ -173,61 +144,51 @@ def ask(question, pattern, hint):
         print("   That does not look right:", hint)
 
 
-def copy(text):
-    """Put text on the clipboard. False if this computer has no clipboard tool."""
-    tools = {"win32": [["clip"]], "darwin": [["pbcopy"]]}
-    for tool in tools.get(sys.platform, [["wl-copy"], ["xclip", "-selection", "clipboard"]]):
-        try:
-            data = text.encode("utf-16-le" if tool == ["clip"] else "utf-8")
-            subprocess.run(tool, input=data, check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return True
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return False
+def copy_box(text):
+    """A Copy button. The secret text stays hidden unless you open 'Button not working?'."""
+    return HTML(f"""<div style="font:16px sans-serif">
+<h2>✅ DONE! Your session string is ready</h2>
+<textarea id="s" readonly style="position:absolute;left:-9999px">{html.escape(text)}</textarea>
+<button style="font-size:18px;padding:10px 18px" onclick="const s=document.getElementById('s');s.focus();s.select();
+s.setSelectionRange(0,s.value.length);this.textContent=document.execCommand('copy')?'Copied ✅':'Open the line below'">📋 Copy session string</button>
+<p>Paste it in Railway → Variables → New Variable, with the name <b>TG_SESSION_STRING</b>.<br>
+It opens your whole Telegram account: never send it to anyone, and take no screenshot.</p>
+<details><summary>Button not working? Open this, then select and copy everything in the box</summary>
+<textarea readonly rows="6" style="width:95%">{html.escape(text)}</textarea></details></div>""")
 
 
-async def make_string(api_id, api_hash, phone):
+async def make_string():
+    api_id = int(ask("1. api_id (only digits): ", r"\d{4,12}", "copy 'App api_id' from https://my.telegram.org"))
+    api_hash = ask("2. api_hash (32 characters): ", r"[0-9a-f]{32}", "copy 'App api_hash' from https://my.telegram.org")
+    phone = ask("3. Phone number with country code, like +919876543210: ", r"\+\d[\d ]{6,17}", "start with + and your country code")
     client = TelegramClient(StringSession(), api_id, api_hash)
     try:
-        await client.start(phone=phone,
+        await client.start(phone=phone.replace(" ", ""),
                            code_callback=lambda: input("4. Code from your Telegram app: ").strip(),
-                           password=lambda: getpass.getpass("5. Two-step password (stays invisible while you type): "))
+                           password=lambda: getpass.getpass("5. Two-step password (stays hidden): "))
         return client.session.save()
+    except errors.ApiIdInvalidError:
+        print("\n❌ api_id and api_hash do not belong together. Copy both again, then press Run again.")
+    except errors.PhoneNumberInvalidError:
+        print("\n❌ Telegram does not know this phone number. Check the country code, then press Run again.")
+    except errors.FloodWaitError as e:
+        print(f"\n❌ Too many tries. Wait {e.seconds // 60 + 1} minutes, then press Run again.")
+    except (errors.RPCError, RuntimeError) as e:
+        print(f"\n❌ Login did not work ({type(e).__name__}). Press Run again and type the newest code.")
     finally:
         await client.disconnect()      # never stay connected: from now on only Railway uses this login
 
 
-def main():
-    print("Type the answers here only. Never send them to anyone, not even in a chat with an AI.\n")
-    api_id = int(ask("1. api_id (only digits): ", r"\d{4,12}", "copy 'App api_id' from https://my.telegram.org"))
-    api_hash = ask("2. api_hash (32 characters): ", r"[0-9a-f]{32}", "copy 'App api_hash' from https://my.telegram.org")
-    phone = ask("3. Phone number with country code, like +919876543210: ", r"\+\d[\d ]{6,17}", "start with + and your country code")
-    try:
-        text = asyncio.run(make_string(api_id, api_hash, phone.replace(" ", "")))
-    except errors.ApiIdInvalidError:
-        sys.exit("\nTelegram says api_id and api_hash do not belong together. Copy both again from https://my.telegram.org")
-    except errors.PhoneNumberInvalidError:
-        sys.exit("\nTelegram does not know this phone number. Check the country code and run the script again.")
-    except errors.FloodWaitError as e:
-        sys.exit(f"\nToo many tries. Telegram asks you to wait {e.seconds // 60 + 1} minutes, then run the script again.")
-    except (errors.RPCError, RuntimeError) as e:
-        sys.exit(f"\nLogin did not work ({type(e).__name__}). Run the script again and type the newest code.")
-    if not copy(text):
-        print("\nNo clipboard here. Copy the next line into the Railway variable TG_SESSION_STRING, then close this window:\n")
-        print(text)
-        return
-    print("\nDONE! Your session string is copied (it is secret, so it is not shown here).")
-    print("Now go to Railway -> Variables and press Ctrl+V as the value of TG_SESSION_STRING.")
-    input("After you have pasted it, come back and press Enter to empty the clipboard... ")
-    copy(" ")
-    print("Clipboard emptied. You can close this window.")
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except (KeyboardInterrupt, EOFError):
-        sys.exit("\nStopped. Nothing was saved.")
+text = await make_string()
+if text:
+    clear_output()                     # remove your phone number and code from the page
+    display(copy_box(text))
+    input("After you have pasted it in Railway, click here and press Enter to wipe this page... ")
+    del text
+    clear_output()
+    print("🧹 Wiped. You can close this tab. Next: click Deploy in Railway.")
+    from google.colab import runtime
+    runtime.unassign()                 # delete this temporary Google computer
 ```
 </details>
 
@@ -329,12 +290,16 @@ To see the agent's messages, open Railway -> your agent -> **Deployments -> View
 
 | What you see | Fix |
 |---|---|
-| `python` is not recognized, or the Microsoft Store opens | Install Python again and tick **"Add python.exe to PATH"**, then open a **new** PowerShell window |
+| Colab: the **Copy** button does nothing | Open **"Button not working?"** under it, then select and copy everything in the box |
+| Colab: you pressed Run and no question appears | Wait about 30 seconds, then look for a box under the code |
+| Colab: it stopped, or you closed the page too early | Open the notebook again and press Run. A new string is fine |
+| `python` is not recognized | Close PowerShell and open a new one. Still not? Try `py` instead of `python`. Still not? Install Python again and tick **"Add python.exe to PATH"** |
+| `python` opens the Microsoft Store | Start menu -> **Manage app execution aliases** -> turn off `python.exe` and `python3.exe`, then open a new PowerShell |
 | **Telethon is missing** | Run `python -m pip install telethon` again |
 | No code arrives | Look inside the Telegram **app** (the chat named "Telegram"), not your SMS |
 | **api_id and api_hash do not belong together** | Copy both again from https://my.telegram.org |
 | **Too many tries** | Wait as long as it says, then run the script once more |
-| You copied something else before pasting | Run `python make_session.py` again |
+| You copied something else before pasting | Click **Copy** again in Colab, or run `python make_session.py` again |
 
 **On Railway**
 
@@ -352,6 +317,138 @@ To see the agent's messages, open Railway -> your agent -> **Deployments -> View
 | Status page: **401** | Wrong `STATUS_TOKEN` | Copy it again exactly; it's 24+ characters |
 | Team relay never posts | The P2 team group isn't bound yet | Type `!bindteam` inside the right group, then `!teams` |
 | AIPipe tasks start failing late in the week | The weekly free budget is used up | `!status` shows the budget, and the agent warns at 80%. Add a second key for backup, or wait for the reset |
+
+---
+
+## Backup: make it on your own computer
+This replaces steps 5.1 to 5.3. Your login stays between your computer and Telegram.
+
+1. **Install Python** from https://www.python.org/downloads. On Windows, tick **"Add python.exe to PATH"** on the first screen.
+2. **Open a new terminal.** Windows: press Start, type `powershell`, press Enter. Mac: open **Terminal**.
+3. **Check Python:**
+   ```powershell
+   python --version
+   ```
+   You should see something like `Python 3.13.1`. If not, try `py --version`; if that works, type `py` instead of `python`
+   below. On Mac and Linux, use `python3`.
+4. **Run these lines one at a time.**
+
+   Windows:
+   ```powershell
+   python -m pip install telethon
+   ```
+   ```powershell
+   Invoke-WebRequest https://raw.githubusercontent.com/GyaanFlow/tds-p2-agent-t3-2026/main/scripts/make_session.py -OutFile make_session.py
+   ```
+   ```powershell
+   python make_session.py
+   ```
+   Mac or Linux:
+   ```bash
+   python3 -m pip install telethon
+   ```
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/GyaanFlow/tds-p2-agent-t3-2026/main/scripts/make_session.py
+   ```
+   ```bash
+   python3 make_session.py
+   ```
+5. Answer the same questions as in step 5.3. When it says **DONE**, the string is already copied: add it in Railway as
+   `TG_SESSION_STRING`, then press **Enter** in the terminal to empty the clipboard. Continue with step 6.
+
+<details>
+<summary><b>See this script's code</b></summary>
+
+It talks only to Telegram and saves nothing to disk.
+
+```python
+"""Make your Telegram session string (the value of TG_SESSION_STRING in Railway).
+
+    python -m pip install telethon
+    python make_session.py
+
+Run it on YOUR OWN computer. It talks only to Telegram and saves nothing to disk.
+The session string is full access to your Telegram account: paste it only into Railway Variables.
+"""
+import asyncio
+import getpass
+import re
+import subprocess
+import sys
+
+try:
+    from telethon import TelegramClient, errors
+    from telethon.sessions import StringSession
+except ImportError:
+    sys.exit("Telethon is missing. Run this first:  python -m pip install telethon")
+
+
+def ask(question, pattern, hint):
+    """Keep asking until the answer looks right."""
+    while True:
+        answer = input(question).strip()
+        if re.fullmatch(pattern, answer):
+            return answer
+        print("   That does not look right:", hint)
+
+
+def copy(text):
+    """Put text on the clipboard. False if this computer has no clipboard tool."""
+    tools = {"win32": [["clip"]], "darwin": [["pbcopy"]]}
+    for tool in tools.get(sys.platform, [["wl-copy"], ["xclip", "-selection", "clipboard"]]):
+        try:
+            data = text.encode("utf-16-le" if tool == ["clip"] else "utf-8")
+            subprocess.run(tool, input=data, check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return False
+
+
+async def make_string(api_id, api_hash, phone):
+    client = TelegramClient(StringSession(), api_id, api_hash)
+    try:
+        await client.start(phone=phone,
+                           code_callback=lambda: input("4. Code from your Telegram app: ").strip(),
+                           password=lambda: getpass.getpass("5. Two-step password (stays invisible while you type): "))
+        return client.session.save()
+    finally:
+        await client.disconnect()      # never stay connected: from now on only Railway uses this login
+
+
+def main():
+    print("Type the answers here only. Never send them to anyone, not even in a chat with an AI.\n")
+    api_id = int(ask("1. api_id (only digits): ", r"\d{4,12}", "copy 'App api_id' from https://my.telegram.org"))
+    api_hash = ask("2. api_hash (32 characters): ", r"[0-9a-f]{32}", "copy 'App api_hash' from https://my.telegram.org")
+    phone = ask("3. Phone number with country code, like +919876543210: ", r"\+\d[\d ]{6,17}", "start with + and your country code")
+    try:
+        text = asyncio.run(make_string(api_id, api_hash, phone.replace(" ", "")))
+    except errors.ApiIdInvalidError:
+        sys.exit("\nTelegram says api_id and api_hash do not belong together. Copy both again from https://my.telegram.org")
+    except errors.PhoneNumberInvalidError:
+        sys.exit("\nTelegram does not know this phone number. Check the country code and run the script again.")
+    except errors.FloodWaitError as e:
+        sys.exit(f"\nToo many tries. Telegram asks you to wait {e.seconds // 60 + 1} minutes, then run the script again.")
+    except (errors.RPCError, RuntimeError) as e:
+        sys.exit(f"\nLogin did not work ({type(e).__name__}). Run the script again and type the newest code.")
+    if not copy(text):
+        print("\nNo clipboard here. Copy the next line into the Railway variable TG_SESSION_STRING, then close this window:\n")
+        print(text)
+        return
+    print("\nDONE! Your session string is copied (it is secret, so it is not shown here).")
+    print("Now go to Railway -> Variables and press Ctrl+V as the value of TG_SESSION_STRING.")
+    input("After you have pasted it, come back and press Enter to empty the clipboard... ")
+    copy(" ")
+    print("Clipboard emptied. You can close this window.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("\nStopped. Nothing was saved.")
+```
+</details>
 
 ---
 
@@ -373,7 +470,7 @@ Fill in `.env`, then check every key for free (this doesn't log in to Telegram):
 ```powershell
 python scripts/check_env.py
 ```
-With `.env` filled in, `python -m tdsagent.userbot login --string` makes the same session string as the script in step 5.
+With `.env` filled in, `python -m tdsagent.userbot login --string` also makes the session string.
 
 | What you see | Why | Fix |
 |---|---|---|

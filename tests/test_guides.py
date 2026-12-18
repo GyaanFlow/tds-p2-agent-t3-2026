@@ -1,10 +1,13 @@
 """The beginner guides must stay true: the code shown is the real code, and every block can be pasted as it is."""
+import ast
 import asyncio
 import importlib.util
 import io
+import json
 import os
 import re
 import sys
+import types
 
 import pytest
 
@@ -115,3 +118,40 @@ def test_script_explains_a_wrong_api_id(monkeypatch):
     with pytest.raises(SystemExit) as e:
         mod.main()
     assert "do not belong together" in str(e.value) and state["disconnected"] and not state["copied"]
+
+
+def cell():
+    nb = json.loads(read("notebooks", "make_session.ipynb"))
+    assert nb["metadata"]["colab"]["private_outputs"] is True            # Colab must never save the string
+    assert all(not c.get("outputs") for c in nb["cells"])
+    return "".join(nb["cells"][1]["source"])
+
+
+def test_guide_shows_the_real_colab_code_and_link():
+    assert cell() in read("DEPLOY.md")
+    for p in (("README.md",), ("DEPLOY.md",), ("deploy", "railway.md")):
+        assert "/blob/main/notebooks/make_session.ipynb" in read(*p)
+
+
+@pytest.mark.parametrize("wrong_id", [False, True])
+def test_colab_cell_runs(monkeypatch, capsys, wrong_id):
+    """Runs the notebook's real code with a fake Telegram and a fake Colab."""
+    mod = script()
+    state = _fake(monkeypatch, mod, mod.errors.ApiIdInvalidError(request=None) if wrong_id else None)
+    shown, done = [], []
+    disp = types.ModuleType("IPython.display")
+    disp.HTML, disp.display, disp.clear_output = str, shown.append, lambda: done.append("clear")
+    colab = types.ModuleType("google.colab")
+    colab.runtime = types.SimpleNamespace(unassign=lambda: done.append("unassign"))
+    for name, m in {"IPython": types.ModuleType("IPython"), "IPython.display": disp, "google.colab": colab}.items():
+        monkeypatch.setitem(sys.modules, name, m)
+    monkeypatch.setattr("telethon.TelegramClient", mod.TelegramClient)
+    code = compile(cell().replace("%pip", "#"), "cell", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+    ns = {}
+    asyncio.run(types.FunctionType(code, ns)())
+    out = capsys.readouterr().out
+    assert state["disconnected"] and "SECRET-STRING" not in out
+    if wrong_id:
+        assert "do not belong together" in out and not shown and not done
+    else:
+        assert "SECRET-STRING" in shown[0] and done == ["clear", "clear", "unassign"] and "text" not in ns

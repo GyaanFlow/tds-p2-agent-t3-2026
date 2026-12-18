@@ -14,8 +14,8 @@ Stop at the first failed step and fix it before moving on. Never paste keys, tok
 - [ ] Check `.gitignore` covers `.env`, `secrets/`, `*.session`. Do not commit them.
 
 ## B. Login and free test (15 min)
-- [ ] Going to Railway (recommended)? Follow [DEPLOY.md](DEPLOY.md) steps 4-7: `python scripts/make_session.py`
-      on your PC, paste into Railway Variables as `TG_SESSION_STRING`, click **Deploy**, and do the checks below on the server copy.
+- [ ] Going to Railway (recommended)? Follow [DEPLOY.md](DEPLOY.md) steps 4-7: make the session string in Colab
+      (or with `python scripts/make_session.py`), paste into Railway Variables as `TG_SESSION_STRING`, click **Deploy**, and do the checks below on the server copy.
       Do NOT also run it on your PC.
 - [ ] Running on this PC only? In YOUR terminal (from this folder, so `.env` is found automatically):
       `python -m tdsagent.userbot login` (type phone + code there; nothing is logged), then `python -m tdsagent.userbot run`.

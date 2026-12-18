@@ -389,8 +389,8 @@ def create_waiting_app(state: dict, *, started: float | None = None, clock=time.
 
     @app.get("/")
     async def home():
-        what = {"login needed": "Telegram login needed. Make a new session string on your PC "
-                                "(python make_session.py, see DEPLOY.md step 5) and put it in the Railway variable "
+        what = {"login needed": "Telegram login needed. Make a new session string "
+                                "(DEPLOY.md step 5) and put it in the Railway variable "
                                 "TG_SESSION_STRING. Railway restarts the agent by itself.",
                 "starting": "Starting up: connecting to Telegram in a few seconds.",
                 "reconnecting": "Telegram connection lost: reconnecting by itself."}.get(state.get("telegram"), "Starting.")

@@ -27,7 +27,7 @@ case "${APP_ROLE:-bot}" in
     exec uvicorn tdsagent.app:app_factory --factory --host 0.0.0.0 --port "${PORT:-8080}" --proxy-headers --forwarded-allow-ips='*' ;;
   userbot)
     while [ -z "${TG_SESSION_STRING:-}" ] && [ ! -f "$TG_SESSION.session" ]; do
-      echo "No Telegram session yet. On your PC run: python make_session.py (DEPLOY.md step 5), put the result in the variable TG_SESSION_STRING and click Deploy (or: railway ssh, then /app/docker/entrypoint.sh login). Rechecking in 30 s"
+      echo "No Telegram session yet. Make a session string (DEPLOY.md step 5), put it in the variable TG_SESSION_STRING and click Deploy (or: railway ssh, then /app/docker/entrypoint.sh login). Rechecking in 30 s"
       sleep 30
     done
     exec python -m tdsagent.userbot run ;;

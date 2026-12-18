@@ -31,7 +31,8 @@ plus the background.
    - The last two: never two copies on one login, and 10 s for the old copy to disconnect.
    - Optional: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (backup AI), `GITHUB_TOKEN` (GitHub tasks), `STATUS_TOKEN` (dashboard).
 3. **Volume** at `/data`: keeps answered tasks, drafts and the team group across redeploys.
-4. On your PC: `python scripts/make_session.py` (needs only `pip install telethon`). Paste the result as `TG_SESSION_STRING`.
+4. Make the session string in [Google Colab](https://colab.research.google.com/github/GyaanFlow/tds-p2-agent-t3-2026/blob/main/notebooks/make_session.ipynb)
+   or on your PC with `python scripts/make_session.py` (needs only `pip install telethon`). Paste the result as `TG_SESSION_STRING`.
 5. Click **Deploy** in the "changes" banner. Railway only applies variable and volume changes after that click.
 6. Saved Messages shows **🟢 TDS P2 agent online**. Then `!status` and `!selftest`.
 

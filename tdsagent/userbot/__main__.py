@@ -77,8 +77,8 @@ async def supervise(cfg, db, agent, *, delay: float | None = None, sleep=asyncio
                 state["telegram"] = "login needed"
                 reason = str(exc) or "no Telegram login yet"
                 if reason != last_reason or waited % 600 == 0:
-                    log.warning("Telegram session is not logged in (%s). Fix: on your PC run "
-                                "`python make_session.py` (DEPLOY.md step 5) and put the result in the variable "
+                    log.warning("Telegram session is not logged in (%s). Fix: make a new session string "
+                                "(DEPLOY.md step 5) and put it in the variable "
                                 "TG_SESSION_STRING (replace the old value). Checking again every 60 s.", reason)
                 last_reason = reason
                 waited += 60
