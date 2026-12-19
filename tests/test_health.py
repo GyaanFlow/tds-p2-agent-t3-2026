@@ -106,9 +106,9 @@ def test_group_feedback_for_a_teammate_is_not_ours(tmp_path):
         await eng.on_team_text(TEAM, "fragment 1 is AAAAAA111111, fragment 2 is BBBBBB222222")
         ours = 1000 + len(gw.sent)                                           # id of our /answer@ post
         before = len(gw.notes)
-        await eng.on_message(Incoming(TEAM, 900, INCORRECT, reply_to=4242))  # the bot answering a TEAMMATE
+        await eng.on_message(Incoming(TEAM, 9000, INCORRECT, reply_to=4242))  # the bot answering a TEAMMATE
         assert len(gw.notes) == before
-        await eng.on_message(Incoming(TEAM, 901, "Correct! Relay recorded.", reply_to=ours))
+        await eng.on_message(Incoming(TEAM, 9001, "Correct! Relay recorded.", reply_to=ours))
         assert "Bot accepted 'Agent Relay'" in gw.notes[-1]
     run(go())
 

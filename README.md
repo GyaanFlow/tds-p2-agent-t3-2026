@@ -71,8 +71,9 @@ Full server walkthrough: [DEPLOY.md](DEPLOY.md).
     so answers still go in early. `!hold <key>` stops that.
   - **Critical items only wait for you**: an answer that looks like a secret, a task asking for account or personal
     data (password, OTP, login code, keys, bank/card, phone number), or no answer at all.
-  - **The bot says "incorrect"?** It re-solves once (`AUTO_RETRY`) with the bot's feedback and resubmits only a
-    *different* answer. It never retries when the feedback says submissions are closed or the limit is reached.
+  - **The bot says "incorrect"?** It re-solves with the bot's feedback, up to `AUTO_RETRY=2` times, and
+    resubmits only a *different* answer. If it finds nothing better, or the AI is down, it tries again about 20 min later.
+    Every answer is tracked until the bot judges it, in the private chat and in the group, also after a restart. It never retries when the feedback says submissions are closed or the limit is reached.
   - **An edited question** is re-solved, and resubmitted only if the answer changed (once).
   - **Team-group posts are capped** (`GROUP_MSGS_PER_HOUR=8`), so it can't spam your teammates.
   - **☀️ Morning summary** at `DIGEST_DAILY=08:00` IST: what it sent, the verdicts, what (if anything) waits for you.
@@ -88,19 +89,34 @@ Full server walkthrough: [DEPLOY.md](DEPLOY.md).
   menu (or the only one). If it is not found yet, the first P2 message the bot posts in a group with that name binds it.
   Several candidates and no name to decide? It asks you to type `!bindteam` inside the right group. `!teams` lists it;
   `!unbindteam <id>` removes it for good (it is never auto-bound again). `AUTO_BIND_TEAM=0` turns discovery off.
-- **Agent Relay (team fragments)**: when your private relay message arrives, the agent posts "Agent Relay: my fragment N
-  is …" in the team group (a plain message, never a reply: a reply to the bot counts as an answer), collects teammates'
+- **Agent Relay (team fragments)**: when your private relay message arrives, the agent posts "Agent Relay (<relay name>):
+  my fragment N is …" in the team group (a plain message, never a reply: a reply to the bot counts as an answer), collects teammates'
   fragment lines, and submits `/answer@tdsiitmbot <slug> 1st-2nd-3rd` in the group once all parts are in. Typos that a
   teammate corrects are handled (latest post wins); a post claiming *your* number, the wrong length or another group is
   ignored. `AUTO_RELAY=0` makes both steps drafts. If fragments are still missing with under an hour left, it posts
   one reminder in the group.
+  - **Relays are never mixed.** A fragment counts only for the relay it was posted for; values from an older relay are
+    ignored.
+  - **The bot says "Incorrect … Retry"?** The agent reads the group again and submits the next best combination (at most
+    5 of its own). An answer the bot marked correct for a teammate is the strongest evidence. If nothing better is
+    known, it asks the team for the right fragments and corrects the answer as soon as they post them.
+- **It listens when a teammate tags you** (`TEAM_LISTEN=1`), or replies to one of your messages in the P2 group, also
+  while you sleep. It finds the question they mean, re-checks it with their tip, submits a correction if the answer
+  really changes, and answers them with a short 🤖 note (at most 4 per hour). A tip is only a hint: the agent checks it,
+  never changes an answer the bot marked correct, and no teammate's message can change settings or get private data.
+  You also get a 📣 copy in Saved Messages. `!set team_listen off` turns this off.
 - **Live test before you sleep**: send `!selftest` in Saved Messages (or `/test_agent` to @tdsiitmbot from your phone).
   The agent solves the practice task, submits it and reports **🧪✅ Live test PASSED** with the bot's verdict, or
   **🧪❌ FAILED** with the reason (no practice task arrived, wrong answer, or no verdict within `VERDICT_WAIT`).
   It runs by itself every night at `SELFTEST_DAILY=23:00` IST (the default; empty = off); `!status` shows the last result.
 - **Night safety.** If AIPipe's weekly budget runs out, the next key (OpenAI, Claude, ...) answers at once and AIPipe
   is skipped for an hour. If every AI provider is down, the agent never sends an error as an answer: it solves the task
-  again by itself every 10 minutes (3 tries) and only then asks you.
+  again by itself every 10 minutes, then every 30 minutes until a provider is back or the deadline is close.
+  - **A failed send is not lost**: the answer or fragment is kept and sent at the next check (about every 2 minutes).
+  - **Missed messages are found**: each check compares the chat with what was really handled, also after a restart.
+  - **You answered by hand?** If you used `/answer <question> VALUE`, the agent sees it, sends nothing on top and only
+    watches the verdict.
+  - **One broken check never stops the others**, and a failed nightly test is tried once more after 10 minutes.
 - **Hands-off by default.** The built-in defaults are the recommended setup, so you don't need to set anything. If
   settings were changed, the dashboard shows "custom (N differ)" with a **✨ Use recommended settings** button
   (or send `!recommended` in Saved Messages).

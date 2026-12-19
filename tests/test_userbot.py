@@ -11,6 +11,7 @@ from tdsagent.githubgw import GitHubGateway
 from tdsagent.solvers.gitblob import blob_hash, extract
 from tdsagent.userbot.classify import classify, parse_deadline, parse_menu
 from tdsagent.userbot.engine import Incoming, P2Engine
+from tdsagent.userbot.team import TeamMsg
 from tests.test_all import ScriptedLLM, cfg, run
 
 AWAKE = """Agent, are you awake? (0 marks)
@@ -75,8 +76,9 @@ class FakeGW:
     async def notify(self, text):
         self.notes.append(text)
 
-    async def team_texts(self, chat, limit):
-        return list(reversed(getattr(self, "team_chat", [])))     # newest first, like Telegram
+    async def team_log(self, chat, limit):                        # newest first, like Telegram
+        chat_log = [TeamMsg(chat, i, t) if isinstance(t, str) else t for i, t in enumerate(getattr(self, "team_chat", []), 1)]
+        return list(reversed(chat_log))
 
     async def recent(self, limit, chat=None):
         if chat is None:

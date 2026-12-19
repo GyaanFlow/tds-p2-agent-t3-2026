@@ -64,7 +64,7 @@ The agent does not need a URL. If you want one: **Settings -> Networking -> Gene
   fallback timing, history, ...), decision log and 7-day stats. Anyone with `STATUS_TOKEN` can control the agent:
   keep it as private as a password.
 - Optional variables (the defaults ARE the recommended hands-off setup): `AUTONOMY=full|assist`, `FALLBACK_MINUTES=30`,
-  `FALLBACK_IDLE_MINUTES=120`, `AUTO_RETRY=1`, `SELFTEST_DAILY=23:00`, `DIGEST_DAILY=08:00`, `START_DELAY=25`, `HISTORY_MESSAGES=80`, `HISTORY_TEAMMATES=1`, `AGREEMENT_RULE=...`. All of them can also be
+  `FALLBACK_IDLE_MINUTES=120`, `AUTO_RETRY=2`, `TEAM_LISTEN=1`, `SELFTEST_DAILY=23:00`, `DIGEST_DAILY=08:00`, `START_DELAY=25`, `HISTORY_MESSAGES=80`, `HISTORY_TEAMMATES=1`, `AGREEMENT_RULE=...`. All of them can also be
   changed live with `!set` in Saved Messages or on the status page.
 - While `TG_SESSION_STRING` is missing the URL answers 502: nothing runs yet.
 - After adding `STATUS_TOKEN` or any other variable, click **Deploy**.

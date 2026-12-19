@@ -218,6 +218,10 @@ It answers tasks in the bot's chat and in your P2 team group, and checks uncerta
 unsure, it sends you a draft in Saved Messages. If you don't reply, **it sends the draft itself** within 2 hours, or 30
 minutes before the deadline if that's sooner. It can still be wrong, so read the 08:00 summary.
 
+It watches the bot's verdict on every answer. If the bot says "Incorrect", it works the question out again and sends a
+better answer. If a teammate **tags you in the P2 group** about a wrong answer, it re-checks that answer with their tip,
+fixes it and replies to them. To turn that off, send `!set team_listen off`.
+
 Before deciding, it reads the earlier messages in those two chats, and the AI provider sees them with secrets, emails,
 phone numbers and names removed. To leave your teammates' messages out, send `!set history_teammates off`.
 

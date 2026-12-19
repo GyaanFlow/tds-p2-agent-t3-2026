@@ -185,8 +185,8 @@ def create_status_app(engine, cfg, *, token: str, connected=lambda: True, starte
             drafts.append({"key": q["key"], "title": q["title"], "type": q["sub"], "draft": q["draft"] or "",
                            "deadline": q["deadline"], "auto_send_at": due, "waits_for_you": held or due is None})
         relays = []
-        for q in await db.p2_list("collecting", 5):
-            if q["sub"] != "relay":
+        for q in await db.p2_list("collecting", 5) + await db.p2_list("submitted", 30):
+            if q["sub"] != "relay" or (q["deadline"] and q["deadline"] < now):
                 continue
             try:
                 st = json.loads(q["text"] or "{}")
@@ -196,7 +196,9 @@ def create_status_app(engine, cfg, *, token: str, connected=lambda: True, starte
             have = sorted(int(k) for k in (st.get("frags") or {}))
             relays.append({"key": q["key"], "deadline": q["deadline"], "parts": parts, "have": have,
                            "missing": [i for i in range(1, parts + 1) if i not in have], "shared": bool(st.get("shared")),
-                           "group": engine.teams.get(q["chat_id"] or 0, "")})
+                           "group": engine.teams.get(q["chat_id"] or 0, ""),
+                           "state": ("correct" if st.get("done") == "good" else "wrong, correcting" if st.get("mine") == "bad"
+                                     else "sent, waiting for the bot" if q["status"] == "submitted" else "collecting")})
         week = await db.p2_event_counts(now - 7 * 86400)
         auto = week.get("sent_auto", 0) + week.get("sent_fallback", 0) + week.get("retry", 0)
         owner = sum(week.get(k, 0) for k in ("owner_send", "owner_edit", "owner_skip", "owner_hold"))
@@ -531,10 +533,11 @@ def _dashboard(s: dict, flash: str, filt: str, bad_names: list, live: bool, edit
         rel = "".join(
             f"<tr><td>{esc(r['key'])}</td><td>{esc(r['group'])}</td><td>{len(r['have'])}/{r['parts']}"
             f"{' · missing ' + esc(', '.join(map(str, r['missing']))) if r['missing'] else ''}</td>"
-            f"<td>{'yes' if r['shared'] else 'not yet'}</td><td>{esc(_ist(r['deadline']))} ({esc(left(r['deadline']))})</td></tr>"
+            f"<td>{'yes' if r['shared'] else 'not yet'}</td><td>{esc(_ist(r['deadline']))} ({esc(left(r['deadline']))})</td>"
+            f"<td>{esc(r['state'])}</td></tr>"
             for r in s["relays"])
         out.append("<div class='card'><h2>👥 Agent Relay in progress</h2><table><tr><th>Relay</th><th>Group</th>"
-                   "<th>Fragments</th><th>Mine shared</th><th>Deadline</th></tr>" + rel + "</table></div>")
+                   "<th>Fragments</th><th>Mine shared</th><th>Deadline</th><th>My answer</th></tr>" + rel + "</table></div>")
 
     st = s["stats_7d"]
     pct = lambda v: "-" if v is None else f"{round(v * 100)}%"

@@ -11,6 +11,7 @@ import logging
 import os
 
 from .engine import Incoming, P2Engine
+from .team import TeamMsg
 
 log = logging.getLogger("tg-user")
 
@@ -88,6 +89,9 @@ class TelethonGateway:
             raise NotLoggedIn("this login is no longer valid (ended in Telegram -> Devices?). Make a new one."
                               if getattr(self.cfg, "tg_session_string", "") else "")
         self.bot = await self.client.get_entity(self.cfg.bot_username)
+        me = await self.client.get_me()                    # to find your own line in the bot's "Group answers" list
+        first, last = getattr(me, "first_name", "") or "", getattr(me, "last_name", "") or ""
+        self.my_names = [n for n in {f"{first} {last}".strip(), first, getattr(me, "username", "") or ""} if n]
         self.status = "me" if self.cfg.status_chat == "me" else await self.client.get_entity(
             int(self.cfg.status_chat) if self.cfg.status_chat.lstrip("-").isdigit() else self.cfg.status_chat)
 
@@ -131,17 +135,21 @@ class TelethonGateway:
         return Incoming(m.chat_id, m.id, m.raw_text or "", btns, edited, bool(m.fwd_from), ts,
                         getattr(m, "reply_to_msg_id", None))
 
+    async def _read(self, peer, **kw) -> list:
+        """Read messages, but never hang: a stuck connection would silently stop every periodic check."""
+        return await asyncio.wait_for(self.client.get_messages(peer, **kw), 90)
+
     async def recent(self, limit: int, chat=None) -> list:
         if chat is None:
-            msgs = await self.client.get_messages(self.bot, limit=limit)
+            msgs = await self._read(self.bot, limit=limit)
             return [self._conv(m) for m in msgs if m is not None and not m.out]
-        msgs = await self.client.get_messages(chat, limit=limit, from_user=self.bot)   # bot's messages only
+        msgs = await self._read(chat, limit=limit, from_user=self.bot)   # bot's messages only
         return [self._conv(m) for m in msgs if m is not None and not m.out and m.sender_id == self.bot.id]
 
     async def history(self, chat, limit: int) -> list:
         """Both sides of the bot DM (chat=None) or of a BOUND team group, newest first, as (role, text, ts, msg_id).
         role: "bot" (@tdsiitmbot), "me" (your account/agent) or "teammate". No names or user ids are returned."""
-        msgs = await self.client.get_messages(self.bot if chat is None else chat, limit=limit)
+        msgs = await self._read(self.bot if chat is None else chat, limit=limit)
         out = []
         for m in msgs:
             if m is None or not (m.raw_text or "").strip():
@@ -150,10 +158,17 @@ class TelethonGateway:
             out.append((role, m.raw_text, m.date.timestamp() if getattr(m, "date", None) else 0.0, m.id))
         return out
 
-    async def team_texts(self, chat, limit: int) -> list:
-        """Recent non-bot message texts in a BOUND team group, newest first (Agent Relay fragment catch-up)."""
-        msgs = await self.client.get_messages(chat, limit=limit)
-        return [m.raw_text for m in msgs if m is not None and m.sender_id != self.bot.id and m.raw_text]
+    def _team_conv(self, m) -> TeamMsg:
+        """A group message as data for the engine. `mentioned` is Telegram's own flag: you were tagged, or it replies to
+        one of your messages. No names or user ids are passed on."""
+        role = "me" if m.out else "bot" if m.sender_id == self.bot.id else "teammate"
+        return TeamMsg(m.chat_id, m.id, m.raw_text or "", role, m.date.timestamp() if getattr(m, "date", None) else 0.0,
+                       getattr(m, "reply_to_msg_id", None), role == "teammate" and bool(getattr(m, "mentioned", False)))
+
+    async def team_log(self, chat, limit: int) -> list:
+        """Recent messages of a BOUND team group (everyone's), newest first. Forwards are left out."""
+        msgs = await self._read(chat, limit=limit)
+        return [self._team_conv(m) for m in msgs if m is not None and m.raw_text and not m.fwd_from]
 
     async def common_groups(self) -> list:
         """Groups you share with the task bot (Telegram 'groups in common'): no scan of your other chats."""
@@ -176,7 +191,7 @@ class TelethonGateway:
         def unbound_bot_msg(ev) -> bool:               # the task bot posting in a group we have not bound yet
             return ev.is_group and ev.sender_id == bot_id and ev.chat_id not in engine.teams
 
-        def team_member_msg(ev) -> bool:               # teammates (or you) in a bound group: fragment lines only
+        def team_member_msg(ev) -> bool:               # teammates (or you) in a bound group
             return (ev.chat_id in engine.teams and ev.sender_id != bot_id
                     and not (ev.raw_text or "").lstrip().startswith("!"))
 
@@ -204,7 +219,13 @@ class TelethonGateway:
 
         @self.client.on(events.NewMessage(func=team_member_msg))
         async def _team_text(ev):
-            await engine.on_team_text(ev.chat_id, ev.raw_text or "")
+            if not ev.message.fwd_from:
+                await engine.on_team_message(self._team_conv(ev.message))
+
+        @self.client.on(events.MessageEdited(func=team_member_msg))
+        async def _team_text_edit(ev):                 # a teammate corrected a typo in their fragment
+            if not ev.message.fwd_from:
+                await engine.on_team_message(self._team_conv(ev.message))
 
         @self.client.on(events.NewMessage(outgoing=True, pattern=r"(?i)^!(un)?bindteam\s*$"))
         async def _bind(ev):                           # only YOUR account sends outgoing messages

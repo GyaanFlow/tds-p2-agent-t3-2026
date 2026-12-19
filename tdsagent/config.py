@@ -141,12 +141,13 @@ class Settings:
     self_check: bool = True          # low confidence: a second independent solve must agree before trusting it
     fallback_minutes: float = 30.0   # an unanswered draft is sent at the latest this long before its deadline ...
     fallback_idle_minutes: float = 120.0  # ... or this long after it was made, whichever comes first
-    auto_retry: int = 1              # after the bot rejects an answer: re-solve with its feedback, this many times
+    auto_retry: int = 2              # after the bot rejects an answer: re-solve with its feedback, this many times
     group_msgs_per_hour: int = 8     # cap on the agent's own posts per team group per hour (no spam)
     agreement_rule: str = ""         # your standing rule for agreement games, e.g. "always pick 0.5"
     digest_daily: str = "08:00"      # "HH:MM" IST: morning summary of what the agent did ("" = off)
     history_messages: int = 80       # past messages of the chat (bot DM / team group) given to the solver as context
     history_teammates: bool = True   # include teammates' group messages in that context (anonymised, redacted)
+    team_listen: bool = True         # a teammate tags you in the team group: re-check that answer, fix it, reply
     discovery_minutes: int = 30
     catchup_hours: float = 6.0      # on restart, replay bot messages missed within this window
     sweep_seconds: int = 120        # periodic re-read of the bot chat (Telegram only pushes to connected clients)
@@ -215,12 +216,13 @@ class Settings:
             self_check=os.getenv("SELF_CHECK", "1") == "1",
             fallback_minutes=_float("FALLBACK_MINUTES", 30.0),
             fallback_idle_minutes=_float("FALLBACK_IDLE_MINUTES", 120.0),
-            auto_retry=max(0, min(3, _int("AUTO_RETRY", 1))),
+            auto_retry=max(0, min(3, _int("AUTO_RETRY", 2))),
             group_msgs_per_hour=max(1, _int("GROUP_MSGS_PER_HOUR", 8)),
             agreement_rule=os.getenv("AGREEMENT_RULE", "").strip()[:200],
             digest_daily=os.getenv("DIGEST_DAILY", "08:00").strip(),
             history_messages=max(0, min(200, _int("HISTORY_MESSAGES", 80))),
             history_teammates=os.getenv("HISTORY_TEAMMATES", "1") == "1",
+            team_listen=os.getenv("TEAM_LISTEN", "1") == "1",
             discovery_minutes=_int("DISCOVERY_MINUTES", 30),
             catchup_hours=float(os.getenv("CATCHUP_HOURS", "6") or 6),
             sweep_seconds=max(30, _int("SWEEP_SECONDS", 120)),

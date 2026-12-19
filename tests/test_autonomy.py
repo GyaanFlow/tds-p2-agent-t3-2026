@@ -108,7 +108,7 @@ def test_critical_task_waits_for_owner_forever(tmp_path):
 def test_rejection_is_resolved_once_with_feedback(tmp_path):
     async def go():
         dl = parse_deadline(GENERAL)
-        eng, gw, db, clock, calls = full(tmp_path, [("41", 0.9, True), ("42", 0.8, True), ("43", 0.8, True)], dl - 7200)
+        eng, gw, db, clock, calls = full(tmp_path, [("41", 0.9, True), ("42", 0.8, True), ("43", 0.8, True)], dl - 7200, auto_retry=1)
         await eng.on_message(Incoming(100, 75, GENERAL))
         await eng.on_message(Incoming(100, 76, "❌ Incorrect. Count the header too."))
         assert gw.sent[-1] == ("/answer rows-abc123 42", 75)
