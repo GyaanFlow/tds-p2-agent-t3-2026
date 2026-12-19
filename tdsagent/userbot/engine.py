@@ -29,8 +29,9 @@ from ..agent import NO_ANSWER, is_no_answer
 from ..security import find_secrets, redact
 import datetime as dt
 
-from .classify import IST, Parsed, classify, is_open_status, parse_deadline, split_tasks
+from .classify import IST, Parsed, classify, is_open_status, parse_deadline, split_tasks, with_insurance
 from .team import TeamMsg, target_slug, without_group_list
+from . import replies
 from .teamwork import FINAL, TeamMixin, verdict_of
 
 log = logging.getLogger("p2")
@@ -40,6 +41,9 @@ GUESS_PREFIX = ("This is a numeric estimation/forecasting question. Build at lea
                 "state the range of the models, and answer with the central, most likely value as a bare number in the "
                 "requested format. Question:\n\n")
 
+# your own state, shown inside the question: it changes when you play or answer, and is not a new question
+_OWN_DRAFT = re.compile(r"^\s*(?:Draft|Submitted|Saved|Your (?:current )?(?:prediction|answer|guess|insurance))\s*(?:\([^)\n]*\))?\s*:.*$",
+                        re.I | re.M)
 _EDIT_TAIL = re.compile(r"\s*\|?\s*edited\s*$", re.I)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # phone numbers only (international "+CC ..." or an Indian mobile), not ordinary long numbers in task data
@@ -129,7 +133,7 @@ def parse_setting(name: str, raw) -> object:
 
 
 def _same_question(a: str, b: str) -> bool:
-    norm = lambda t: " ".join(_EDIT_TAIL.sub("", t or "").split()).lower()
+    norm = lambda t: " ".join(_EDIT_TAIL.sub("", _OWN_DRAFT.sub("", t or "")).split()).lower()
     return norm(a) == norm(b)
 
 
@@ -664,6 +668,8 @@ class P2Engine(TeamMixin):
             await self.note_menu(m.text)                 # remember "P2 group: <name>" for team discovery
         p = classify(m.text, m.buttons)
         self._anchor(p, m)
+        if p.kind == "task" and p.sub != "relay" and not m.edited and await self._about_my_answer(m, p):
+            return await self._feedback(m)               # "could not read that, use /answer ...": a reply, not a new question
         if p.kind == "task" and p.sub == "relay":
             return await self._relay(m, p)
         if p.kind == "task":
@@ -880,6 +886,8 @@ class P2Engine(TeamMixin):
             return "", 0.0, ["AI providers unavailable right now"] + notes[:1], False
         if is_no_answer(answer):                             # "UNKNOWN", "I could not reach ...": not an answer either
             return "", 0.0, ["the solver found no answer"] + notes[:1], False
+        shaped = (lambda v: with_insurance(p.text, v)) if p.sub == "guess" and not p.written else (lambda v: v)
+        answer = shaped(answer)
         code = getattr(res, "code", "")
         left = budget - (time.monotonic() - t0)
         if (self.cfg.autonomy == "full" and self.cfg.self_check and answer and conf < max(self.cfg.min_confidence, 0.7)
@@ -892,13 +900,13 @@ class P2Engine(TeamMixin):
             except Exception:
                 two = None
             if two and not is_no_answer(two.answer):
-                if _norm(two.answer) == _norm(answer):
+                if _norm(shaped(two.answer)) == _norm(answer):
                     conf = min(0.9, max(conf, two.confidence, self.cfg.min_confidence + 0.1))
                     ok = ok or two.ok
                     notes.insert(0, "self-check: a second independent solve agrees")
                 else:
                     if two.confidence > conf:
-                        answer, ok, code = two.answer, two.ok, getattr(two, "code", "")
+                        answer, ok, code = shaped(two.answer), two.ok, getattr(two, "code", "")
                     conf = min(conf, two.confidence)
                     notes.insert(0, f"self-check: two solves disagree ({str(res.answer)[:40]} vs {str(two.answer)[:40]})")
         if missing:
@@ -1024,8 +1032,29 @@ class P2Engine(TeamMixin):
         about = target_slug(m.text)
         return None if about or not mine else mine[0][0]
 
+    async def _about_my_answer(self, m: Incoming, p: Parsed) -> bool:
+        pend = self._pend.get(p.key(m.chat_id, m.msg_id))
+        if not pend or pend["test"]:
+            return False
+        q = await self.db.p2_get(p.key(m.chat_id, m.msg_id))
+        return bool(q and q["status"] == "submitted" and not _same_question(q["text"], m.text)
+                    and (m.reply_to == pend["mid"] if m.reply_to or self.is_team(m.chat_id) else True))
+
+    async def _reply_kind(self, m: Incoming) -> str:
+        """good | bad | form | received | final | ''. Clear verdicts by rules; other wording about a waiting answer is
+        read by the rules if the bot replied to it, and by the model if there is no link or the rules do not know it."""
+        v, key = verdict_of(m.text), self._match_pending(m)
+        if not key or not key.startswith("slug:"):
+            return v
+        kind = replies.kind_of(m.text)
+        linked = bool(m.reply_to) and self._pend[key]["mid"] == m.reply_to
+        if kind in ("good", "bad") or (kind and (linked or v)):
+            return kind
+        q = await self.db.p2_get(key) or {}
+        return await replies.read(self.agent.llm, q.get("text") or "", q.get("answer") or "", m.text)
+
     async def _feedback(self, m: Incoming) -> None:
-        v = verdict_of(m.text)
+        v = await self._reply_kind(m)
         if not v:
             return
         key, team = self._match_pending(m), self.is_team(m.chat_id)
@@ -1062,7 +1091,44 @@ class P2Engine(TeamMixin):
             return
         title = pend.get("title") or (await self.db.p2_get(key) or {}).get("title") or key
         self._pend.pop(key, None)
+        if v == "form":
+            return await self._on_form(key, title, text)
+        if v in ("received", "final"):
+            said = " ".join(without_group_list(text).split())
+            await self.event(key, v, said[:200])
+            if v == "final":                         # nothing more can be sent: stop every kind of retry
+                await self.db.set_flag(f"retry:{key}", 99)
+                await self.db.set_flag(f"form:{key}", 99)
+            return await self.say(("📨 Bot recorded" if v == "received" else "🔒 Bot takes no more answers for")
+                                  + f" '{title}' [{key}]: {said[:300]}")
         await self._on_verdict(key, title, v, text, secs)
+
+    FORM_TRIES = 3
+
+    async def _on_form(self, key: str, title: str, text: str) -> None:
+        """The bot did not take my answer as written (a part is missing, wrong format). The value was not judged: write it
+        again the way the bot asks. Counted apart from wrong answers."""
+        said = " ".join(without_group_list(text).split())[:400]
+        rej = await self._rejected(key)
+        rej["feedback"] = said
+        await self.db.p2_put(f"meta:rejected:{key}", title="rejected answers", status="meta", text=json.dumps(rej))
+        await self.db.set_flag(f"verdict:{key}", 3)                  # 3 = sent, but not accepted as written
+        await self.event(key, "form", said[:200])
+        await self._fix_form(key, title, said)
+
+    async def _fix_form(self, key: str, title: str, said: str) -> None:
+        n = await self.db.get_flag(f"form:{key}")
+        if self.cfg.autonomy != "full" or await self.db.get_flag("paused") or n >= self.FORM_TRIES:
+            return await self.say(f"✋ The bot did not accept the form of my answer to '{title}' [{key}]: {said[:300]}\n"
+                                  f"`!edit {key} <answer>` sends yours.")
+        await self.db.set_flag(f"form:{key}", n + 1)
+        await self.db.set_flag(f"rework_ts:{key}", int(self.now()))
+        await self.say(f"📝 The bot wants '{title}' [{key}] written differently: {said[:200]}\nI correct it and send it again.")
+        res = await self._rework(key, feedback=said, form=True)
+        if res == "unavailable":
+            await self.db.set_flag(f"form:{key}", n)                 # the AI was down: checked again with the sweep
+        elif res != "sent":
+            await self.say(f"✋ I could not correct the form of '{title}' [{key}] ({res}). `!edit {key} <answer>` sends yours.")
 
     async def _relay_dm_verdict(self, key: str, v: str) -> None:
         async with self._lock(key):
@@ -1136,7 +1202,7 @@ class P2Engine(TeamMixin):
                                                    "better one yet. If you know the method or the value, tag me.")
         return res not in ("late", "owner")
 
-    async def _rework(self, key: str, *, feedback: str = "", tip: str = "") -> str:
+    async def _rework(self, key: str, *, feedback: str = "", tip: str = "", form: bool = False) -> str:
         """Solve a question again because the bot or a teammate says the answer is wrong, and submit a better one.
         -> sent | same | none | unavailable | late | owner. A teammate's tip is unverified data: the solver checks it,
         and without a verdict from the bot the new answer must pass the same checks as any first answer."""
@@ -1154,12 +1220,17 @@ class P2Engine(TeamMixin):
                 budget = min(budget, p.deadline - self.now() - self.cfg.deadline_margin)
                 if budget < 20:
                     return "late"
-            known_wrong = await self.db.get_flag(f"verdict:{key}") == 2
+            known_wrong = form or await self.db.get_flag(f"verdict:{key}") == 2
             team = self.is_team(q["chat_id"] or 0)
             rej = await self._rejected(key)
             old, bad = q.get("answer") or "", list(rej["values"])
             feedback = feedback or rej["feedback"]
             hint = ("The bot rejected the previous answer and said: " + " ".join(feedback.split())[:400]) if known_wrong else ""
+            if form:
+                p.written = True                     # the bot's own words about the form beat every rule of mine
+                hint = (f"The bot could not accept the answer '{old[:120]}' AS WRITTEN and said: {' '.join(feedback.split())[:400]} "
+                        "This is about the form, not the value. Keep the value unless the question gives a reason to change it, add "
+                        "what is missing, and give the final answer in exactly the form the bot asks for.")
             try:
                 ctx = await self.history_context(q["chat_id"] or 0, exclude=q["msg_id"])
                 if tip:
@@ -1202,12 +1273,18 @@ class P2Engine(TeamMixin):
             return
         for q in await self.db.p2_list("submitted", 30):
             key = q["key"]
-            if not key.startswith("slug:") or await self.db.get_flag(f"verdict:{key}") != 2:
+            state = await self.db.get_flag(f"verdict:{key}") if key.startswith("slug:") else 0
+            if state not in (2, 3):
                 continue
             if (q["deadline"] or (q["updated"] or 0) + 86400) < (self.now() if q["deadline"] else time.time()):
                 continue
             n = await self.db.get_flag(f"rework_n:{key}")
             if n >= self.REWORK_MAX or self.now() - await self.db.get_flag(f"rework_ts:{key}") < self.REWORK_GAP:
+                continue
+            if state == 3:
+                if await self.db.get_flag(f"form:{key}") < self.FORM_TRIES:
+                    await self.db.set_flag(f"rework_n:{key}", n + 1)
+                    await self._fix_form(key, q["title"], (await self._rejected(key))["feedback"])
                 continue
             if await self.db.get_flag(f"retry:{key}") >= self.cfg.auto_retry:
                 continue

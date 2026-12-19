@@ -58,7 +58,7 @@ _FLASH = {"selftest": "Live test started: the result appears here and in Saved M
           "nochange": "Nothing changed.", "preset": "Recommended hands-off settings applied.",
           "preset_same": "Already on the recommended hands-off settings.", "bad": "That did not work (unknown key, or nothing to send)."}
 _KIND = {"sent_auto": "🤖 sent by itself", "sent_fallback": "🤖 sent (you were silent)", "draft": "✋ draft",
-         "accepted": "✔️ accepted", "rejected": "❌ rejected", "retry": "🔁 retried", "retry_none": "🤷 no better answer",
+         "accepted": "✔️ accepted", "rejected": "❌ rejected", "form": "📝 wrong form", "received": "📨 recorded", "final": "🔒 closed", "retry": "🔁 retried", "retry_none": "🤷 no better answer",
          "owner_send": "👤 you sent", "owner_edit": "👤 you edited", "owner_skip": "👤 you skipped",
          "owner_hold": "👤 you held", "settings": "⚙️ settings", "paused": "⏸ paused", "resumed": "▶️ resumed",
          "test_pass": "🧪 test passed", "test_fail": "🧪 test failed", "kept": "✏️ kept answer", "expired": "⌛ expired"}

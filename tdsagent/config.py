@@ -100,6 +100,7 @@ class Settings:
     max_concurrent_tasks: int = 4
     task_timeout: float = 150.0
     max_steps: int = 12
+    understand: bool = False       # study the question (what is asked, exact answer form) before solving; on from the environment
     solve_seconds: float = 420.0   # P2 agent: time for one question (always cut to the question's own deadline)
     sc_samples: int = 1            # >1 enables self-consistency voting (costly)
     verify_pass: bool = True
@@ -178,6 +179,7 @@ class Settings:
             max_concurrent_tasks=_int("MAX_CONCURRENT_TASKS", 4),
             task_timeout=_float("TASK_TIMEOUT", 150.0),
             max_steps=_int("MAX_STEPS", 12),
+            understand=os.getenv("UNDERSTAND", "1") != "0",
             solve_seconds=_float("SOLVE_SECONDS", _float("TASK_TIMEOUT", 420.0)),
             sc_samples=_int("SC_SAMPLES", 1),
             verify_pass=os.getenv("VERIFY_PASS", "1") != "0",

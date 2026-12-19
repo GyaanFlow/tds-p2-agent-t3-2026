@@ -5,7 +5,9 @@ Default is DO NOTHING: only a message that carries an explicit submission instru
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
+import statistics
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -19,6 +21,8 @@ _FORMAT_PARTS = re.compile(r"Format:\s*((?:\d+(?:st|nd|rd|th))(?:-\d+(?:st|nd|rd
 # a teammate's (or your own) fragment line in the team group, e.g. "Agent Relay: my fragment 1 is 3330A67E9477"
 FRAGMENT_LINE = re.compile(r"\bfragment\s*#?\s*(\d+)\s*(?:is|:|=|-)?\s*([0-9A-Fa-f]{6,40})\b", re.I)
 _DEADLINE = re.compile(r"Deadline:\s*(\d{1,2})\s+([A-Za-z]{3,9}),?\s+(\d{1,2}):(\d{2})\s*([ap]m)?\s*(IST)?", re.I)
+_END_OF = re.compile(r"\b(?:by|until|till|before)\s+the\s+end\s+of\s+(?:[A-Za-z]+day,?\s+)?(\d{1,2})\s+([A-Za-z]{3,9}),?\s+(\d{4})\b", re.I)
+_RANGE = re.compile(r"(?:±|\+/-)\s*(\d+)[^\n\d]*?(?:→|->|=>|:|=)\s*(\d+(?:\.\d+)?)\s*marks?", re.I)
 _MARKS = re.compile(r"\(?\b(\d+(?:\.\d+)?)\s+marks?\b\)?", re.I)
 _WITHIN = re.compile(r"within\s+(\d+)\s+minutes?", re.I)
 _DONE = ("graded", "completed", "attempted", "closed", "submissions are closed", "frozen")
@@ -43,6 +47,7 @@ class Parsed:
     buttons: list = field(default_factory=list)
     menu: dict = field(default_factory=dict)    # title -> status line
     fragment: Optional[tuple] = None   # relay: (number, value) of YOUR fragment (private chat only)
+    written: bool = False              # the bot rejected the form of my answer: follow its words only
     parts: int = 3                     # relay: how many fragments make the answer
 
     def key(self, chat_id: int, msg_id: int) -> str:
@@ -66,10 +71,34 @@ def parse_deadline(text: str, now: Optional[dt.datetime] = None) -> Optional[flo
                 return d.timestamp()
             except ValueError:
                 return None
+    e = _END_OF.search(text or "")                  # "by the end of Sunday, 20 December 2026 (India time)"
+    if e and _MONTHS.get(e[2][:3].lower()):
+        try:
+            return dt.datetime(int(e[3]), _MONTHS[e[2][:3].lower()], int(e[1]), 23, 59, tzinfo=IST).timestamp()
+        except ValueError:
+            return None
     w = _WITHIN.search(text or "")
     if w:
         return (now or dt.datetime.now(IST)).timestamp() + int(w[1]) * 60
     return None
+
+
+def with_insurance(text: str, value: str) -> str:
+    """Guess games with insurance want "PREDICTION RANGE" (a wider winning range earns fewer marks). Keep the solver's
+    prediction and choose the range with the highest expected marks: that is arithmetic, not a matter of opinion.
+    The typical error is taken as 6% of the prediction, or the spread of the earlier results if that is larger."""
+    if "insurance" not in (text or "").lower():
+        return value
+    options = {int(w): float(m) for w, m in _RANGE.findall(text)}
+    num = re.match(r"\D{0,20}?(\d[\d,]*)(?:\.(\d+))?", value or "")
+    if len(options) < 2 or not num:
+        return value
+    guess = round(float(num[1].replace(",", "") + "." + (num[2] or "0")))
+    prev = re.search(r"previous (?:games?|results?|answers?)\s*:\s*([^.\n]+)", text, re.I)
+    seen = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", prev[1])] if prev else []
+    err = max(1.0, 0.06 * guess, statistics.stdev(seen) if len(seen) > 1 else 0.0)
+    best = max(options, key=lambda w: options[w] * math.erf((w + 0.5) / err / math.sqrt(2)))
+    return f"{guess} {best}"
 
 
 def parse_menu(text: str) -> dict:

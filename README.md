@@ -224,12 +224,17 @@ Details and sources: [RESEARCH.md](RESEARCH.md) (rounds 3 and 5).
 
 ## Reliability
 - **Catch-up sweep**: the userbot re-reads the bot chat on startup and every 2 minutes, so a task posted while it restarted is still handled (once).
+- **Reads the bot's reply to every answer**: correct (done, method remembered), wrong (solved again, `AUTO_RETRY` times), not accepted as
+  written, such as a missing part or wrong format (the form is corrected and sent again, at most 3 times), recorded, or closed (no more
+  tries). Wording it does not know is read by the AI model; if that cannot tell either, nothing is sent.
 - **Edited questions** are re-solved; the answer is resubmitted only if it changed, at most once automatically
   (P2 allows only a few changes a day). A second edit becomes a draft.
 - `.env` is loaded automatically from the working directory (real environment variables win).
 
 ## How the agent solves hard problems
 1. **Exact solvers first** (`tdsagent/solvers/`): deterministic, free, zero hallucination.
+   **Understand first**: for everything else a short first reading notes what is asked, the exact form of the answer and the rules
+   that are easy to miss. The answer is checked against it before it is sent (`UNDERSTAND=0` turns this off).
 2. **Plan -> compute -> check -> answer** in a sandboxed code loop (CodeAct/ReAct), with a data playbook in the prompt
    (probe APIs before guessing URLs, filter every dimension, check key uniqueness, retry slow sources).
 3. **Error recovery**: two failures in a row force a change of approach instead of blind patching.

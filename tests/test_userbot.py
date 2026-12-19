@@ -332,3 +332,44 @@ def test_edited_question_becomes_owner_draft_not_auto_resubmit(tmp_path):
         # the edit does not change the hash: nothing to resend, and the owner is told why
         assert any("edited" in n and "did not resend" in n for n in gw.notes)
     run(go())
+
+
+# ---- guess game with insurance (real wording, Dec 2026) -------------------------------------------
+INSURED = """Participation Guess 3 · 1 mark
+
+How many students will play this game? Count everyone with a college email who submits a valid prediction by the end of Sunday, 20 December 2026 (India time), including you. Previous games: 606 and 649 students.
+
+⚠️ The rules have changed. You also choose insurance: how close you must be. A wider winning range earns fewer marks:
+±10 students → 1.00 marks
+±25 students → 0.75 marks
+±50 students → 0.50 marks
+±100 students → 0.25 marks
+Outside your range you earn 0. Your insurance locks when you submit. Later, you can change only your prediction (3 times a day).
+
+Tap Play to use the app. Or reply here with your prediction and insurance. For example, to predict 1000 students with ±25 insurance, reply: 1000 25
+
+Draft (not submitted): 664 ±25.
+/answer participation-3 ANSWER
+
+Reply to this message to submit to participation-3."""
+
+
+def test_insurance_game_sends_prediction_and_range(tmp_path):
+    from tdsagent.userbot.classify import parse_deadline
+    dl = parse_deadline(INSURED)
+    assert dt.datetime.fromtimestamp(dl, dt.timezone(dt.timedelta(hours=5, minutes=30))).strftime("%d %b %Y %H:%M") == "20 Dec 2026 23:59"
+
+    async def go():
+        eng, gw, db = engine(tmp_path, llm=ScriptedLLM(["FINAL ANSWER: 664", "OK"] * 9), now=dl - 7200, autonomy="full")
+        await eng.on_message(Incoming(100, 70, INSURED))
+        assert gw.sent == [("/answer participation-3 664 50", 70)]
+        await eng.on_message(Incoming(100, 70, INSURED.replace("664 ±25", "700 ±10"), edited=True))   # only your draft moved
+        assert len(gw.sent) == 1
+    run(go())
+
+
+def test_insurance_range_follows_the_expected_marks():
+    from tdsagent.userbot.classify import with_insurance
+    assert with_insurance(INSURED, "664 ±25") == with_insurance(INSURED, "about 664") == "664 50"
+    assert with_insurance(INSURED.replace("606 and 649", "200 and 201"), "201") == "201 25"         # small error: narrower pays
+    assert with_insurance("How many students will play?", "664") == "664"
