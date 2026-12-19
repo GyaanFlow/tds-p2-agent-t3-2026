@@ -171,10 +171,15 @@ Set any of `AIPIPE_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_AP
   Comma-separated keys (`OPENAI_API_KEY=k1,k2`) rotate within a provider.
 - **Cheap first, strong when unsure**: every task starts on the cheap model (default `gpt-5.4-mini` / `claude-haiku-5-5`).
   Only if the answer looks uncertain (confidence < 0.8) is the strong model (`gpt-5.5` / `claude-opus-5-5`) asked once:
-  if it agrees, confidence goes up; if it disagrees, its answer wins. `/careful` uses the strong model from the start.
+  if it agrees, confidence goes up; if it disagrees, the two answers are compared on their code and output, twice in
+  opposite order, and only a verdict given both times counts as sure. The strong model also takes over when the cheap one
+  finds no answer. `/careful` uses the strong model from the start.
   Strong models are also the last-resort fallback when every cheap model is down.
+- **Thinking time**: `gpt-5.4` and `gpt-5.4-mini` do not think at all unless asked, so the agent asks: `LLM_EFFORT=medium` for the
+  cheap model, `LLM_STRONG_EFFORT=high` for the strong one. Lower them to save budget.
 - **Claude** uses the official `anthropic` SDK (Messages API). On Opus/Sonnet 5.5 the server-side refusal fallback is on
-  (`ANTHROPIC_FALLBACK=0` turns it off). Effort defaults to `medium` (`ANTHROPIC_EFFORT`).
+  (`ANTHROPIC_FALLBACK=0` turns it off). Effort is `medium`, and `high` for the
+  strong model (`ANTHROPIC_EFFORT` sets one value for both).
 - **AIPipe**: `AIPIPE_MODEL` uses the OpenAI route; `AIPIPE_OPENROUTER_MODEL` uses the OpenRouter route with the same token (e.g. a Claude model).
 - **Students' own keys**: `/token` accepts an AIPipe token, an OpenAI key (`sk-...`) or a Claude key (`sk-ant-...`); it is tried first.
 - Model names are plain settings (`OPENAI_MODEL`, `ANTHROPIC_STRONG_MODEL`, ...): change them when providers release new models.
@@ -192,6 +197,10 @@ Relay) use no AI at all. Saved Messages shows the budget at startup and in `!sta
 the token is refused/expiring. A refused token is skipped for 30 minutes instead of slowing every task. Override with `AIPIPE_MODEL` / `AIPIPE_STRONG_MODEL`.
 
 ## Extra tools the agent can use
+- **Attachments and hidden links**: files and photos the task bot attaches (up to 20 MB each) go to the solver, and so do addresses hidden
+  behind words or buttons. Only the bot's own files are downloaded, never a teammate's.
+- **Web search**: `SEARCH: <query>` uses the search tool of your OpenAI key, Claude key or AIPipe token (about 1 cent each, at most 3 per
+  attempt). Queries with emails, phone numbers or secrets are blocked. `WEB_SEARCH=0` turns it off.
 - **Vision**: `LOOK: image.png` shows an image to a vision-capable model (providers without image support are skipped).
 - **GitHub** (`GITHUB_TOKEN`, minimal-scope test token; works in the Telegram bot and the userbot): create public repos, put files,
   `commit_files` for ONE atomic commit with commit-pinned permalinks, and `enable_pages` / `pages_status` to deploy a static site on
@@ -206,7 +215,10 @@ the token is refused/expiring. A refused token is skipped for 30 minutes instead
 - **Observable confidence**: an answer whose numbers appear in no tool output, or a run with many failed executions, is treated as uncertain and triggers the 3-run vote.
 - **Self-improving memory with utility**: past approaches carry win/loss counts; duds sink and are pruned.
 - **Injection labelling**: suspicious instruction-like text in fetched pages is flagged to the model (in addition to the hard guards in SECURITY.md).
-Details and sources: [RESEARCH.md](RESEARCH.md) (round 3).
+- **Never sends a non-answer**: "UNKNOWN" or "I could not reach an answer" is not submitted; the question is solved again later.
+- **Learns only from proof**: a method is remembered for similar questions only after the bot marked its answer correct.
+
+Details and sources: [RESEARCH.md](RESEARCH.md) (rounds 3 and 5).
 
 **Railway (trial credit):** step-by-step in [deploy/railway.md](deploy/railway.md). One image, choose `APP_ROLE=bot | userbot`.
 
@@ -221,8 +233,9 @@ Details and sources: [RESEARCH.md](RESEARCH.md) (round 3).
 2. **Plan -> compute -> check -> answer** in a sandboxed code loop (CodeAct/ReAct), with a data playbook in the prompt
    (probe APIs before guessing URLs, filter every dimension, check key uniqueness, retry slow sources).
 3. **Error recovery**: two failures in a row force a change of approach instead of blind patching.
-4. **Verification**: format checks + an LLM critic that can only *fix* when the fix passes the format check, plus
-   **adaptive compute**: one run normally; if confidence < 0.8, two more independent runs (different method) and a vote.
+4. **Verification**: format checks + an LLM critic that may repair the format but not replace a value the code computed, plus
+   **adaptive compute**: if confidence < 0.8 the strong model solves it too (without one: two more runs and a vote).
+   The cheap model gets at most half the time (`SOLVE_SECONDS`, default 420), so the strong one always has its turn.
 5. **Experience memory** (`MEMORY_SCOPE`): working code approaches are stored (FTS5 search) and offered as untrusted
    hints for similar questions; `/wrong` demotes a bad one and retries with the rejected answer excluded.
 6. **Provider failover** with breakers, jittered backoff, AIMD concurrency and multi-key rotation.

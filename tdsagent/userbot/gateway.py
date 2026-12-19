@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from urllib.parse import urlsplit
 
 from .engine import Incoming, P2Engine
 from .team import TeamMsg
@@ -31,6 +32,25 @@ def _lock(path: str):
         f.close()
         raise AlreadyRunning("Another copy is already running with this session on this machine.") from None
     return f
+
+
+def _with_links(m) -> str:
+    """The message text plus the addresses hidden behind words or buttons ("download here"), which raw text leaves out.
+    Only web links: Telegram's own links (people, chats) are not data for a question."""
+    text, found = m.raw_text or "", []
+    try:
+        for ent, label in m.get_entities_text():
+            found.append((label, getattr(ent, "url", None)))
+        for row in m.buttons or []:
+            found += [(b.text, getattr(b, "url", None)) for b in row]
+    except Exception:
+        log.debug("could not read links", exc_info=True)
+    out = []
+    for label, url in found:
+        host = (urlsplit(url).hostname or "").lower() if isinstance(url, str) and url.startswith(("http://", "https://")) else ""
+        if host and host not in ("t.me", "telegram.me") and url not in text and not any(url in x for x in out):
+            out.append(f"- {' '.join(str(label).split())[:80]}: {url}")
+    return text + ("\n\nLinks in this message:\n" + "\n".join(out[:10]) if out else "")
 
 
 class AlreadyRunning(Exception):
@@ -132,7 +152,7 @@ class TelethonGateway:
     def _conv(m, edited=False):
         btns = [b.text for row in (m.buttons or []) for b in row]
         ts = m.date.timestamp() if getattr(m, "date", None) else 0.0
-        return Incoming(m.chat_id, m.id, m.raw_text or "", btns, edited, bool(m.fwd_from), ts,
+        return Incoming(m.chat_id, m.id, _with_links(m), btns, edited, bool(m.fwd_from), ts,
                         getattr(m, "reply_to_msg_id", None))
 
     async def _read(self, peer, **kw) -> list:
@@ -157,6 +177,41 @@ class TelethonGateway:
             role = "me" if m.out else "bot" if m.sender_id == self.bot.id else "teammate"
             out.append((role, m.raw_text, m.date.timestamp() if getattr(m, "date", None) else 0.0, m.id))
         return out
+
+    MAX_FILE = 20_000_000
+
+    async def files(self, msg_id: int, chat=None) -> tuple[list, int]:
+        """Files and photos of ONE question by the task bot (with the rest of its album) -> ([(name, bytes)], missing).
+        Other people's files are never downloaded."""
+        peer = self.bot if chat is None else chat
+        m = await self._read(peer, ids=msg_id)
+        mine = lambda x: x is not None and not x.out and (chat is None or x.sender_id == self.bot.id)
+        if not mine(m):
+            return [], 0
+        msgs = [m]
+        if getattr(m, "grouped_id", None):
+            near = await self._read(peer, ids=list(range(max(1, msg_id - 9), msg_id + 10)))
+            msgs = [x for x in near if mine(x) and x.grouped_id == m.grouped_id]
+        out, missing, used = [], 0, set()
+        for x in msgs[:10]:
+            f = getattr(x, "file", None)
+            if f is None or getattr(x, "web_preview", None) or getattr(x, "sticker", None):
+                continue
+            name = os.path.basename((f.name or "").replace("\\", "/")).lstrip("._") or f"file_{x.id}{f.ext or ''}"
+            if name in used:
+                name = f"{x.id}_{name}"
+            data = None
+            if (f.size or 0) <= self.MAX_FILE:
+                try:
+                    data = await asyncio.wait_for(x.download_media(file=bytes), 60)
+                except Exception as e:
+                    log.warning("attachment not downloaded: %s", type(e).__name__)
+            if data:
+                used.add(name)
+                out.append((name, data))
+            else:
+                missing += 1
+        return out, missing
 
     def _team_conv(self, m) -> TeamMsg:
         """A group message as data for the engine. `mentioned` is Telegram's own flag: you were tagged, or it replies to

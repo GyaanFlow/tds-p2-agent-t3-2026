@@ -87,7 +87,26 @@ class ClaudeAdapter:
                                                         max_retries=0, timeout=self.timeout)
         return self._clients[k]
 
-    async def send(self, key: str, base: str, model: str, messages: list[dict], max_tokens: int) -> tuple[int, Optional[str], str]:
+    async def search(self, key: str, base: str, model: str, ask: str, timeout: float) -> tuple[int, str, str]:
+        """One web search through Claude's own search tool -> (status, text with sources, detail)."""
+        import anthropic
+        try:
+            resp = await self._client(key, base).messages.create(
+                model=model, max_tokens=8000, messages=[{"role": "user", "content": ask}], timeout=timeout,
+                tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}])
+        except anthropic.APIStatusError as e:
+            return e.status_code, "", str(getattr(e, "message", e))[:160]
+        except anthropic.APIConnectionError as e:
+            return 0, "", type(e).__name__
+        text, urls = [], []
+        for b in resp.content or []:
+            if getattr(b, "type", "") == "text":
+                text.append(b.text or "")
+                urls += [c.url for c in (getattr(b, "citations", None) or []) if getattr(c, "url", None)]
+        return 200, "".join(text).strip() + ("\nSources: " + ", ".join(dict.fromkeys(urls)) if urls else ""), ""
+
+    async def send(self, key: str, base: str, model: str, messages: list[dict], max_tokens: int,
+                   effort: str = "") -> tuple[int, Optional[str], str]:
         try:
             import anthropic
         except ImportError:
@@ -98,7 +117,7 @@ class ClaudeAdapter:
         params: dict[str, Any] = {"model": model, "max_tokens": max(max_tokens, floor), "messages": msgs}
         if system:
             params["system"] = system
-        effort = os.getenv("ANTHROPIC_EFFORT", "medium").strip()
+        effort = os.getenv("ANTHROPIC_EFFORT", effort or "medium").strip()
         if effort:
             params["output_config"] = {"effort": effort}
         use_fallback = model in _FALLBACK_MODELS and os.getenv("ANTHROPIC_FALLBACK", "1") != "0" \

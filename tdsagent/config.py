@@ -99,7 +99,8 @@ class Settings:
     daily_limit: int = 30
     max_concurrent_tasks: int = 4
     task_timeout: float = 150.0
-    max_steps: int = 8
+    max_steps: int = 12
+    solve_seconds: float = 420.0   # P2 agent: time for one question (always cut to the question's own deadline)
     sc_samples: int = 1            # >1 enables self-consistency voting (costly)
     verify_pass: bool = True
     sandbox_cpu_s: int = 20
@@ -176,7 +177,8 @@ class Settings:
             daily_limit=_int("DAILY_LIMIT", 30),
             max_concurrent_tasks=_int("MAX_CONCURRENT_TASKS", 4),
             task_timeout=_float("TASK_TIMEOUT", 150.0),
-            max_steps=_int("MAX_STEPS", 8),
+            max_steps=_int("MAX_STEPS", 12),
+            solve_seconds=_float("SOLVE_SECONDS", _float("TASK_TIMEOUT", 420.0)),
             sc_samples=_int("SC_SAMPLES", 1),
             verify_pass=os.getenv("VERIFY_PASS", "1") != "0",
             sandbox_cpu_s=_int("SANDBOX_CPU_S", 20),

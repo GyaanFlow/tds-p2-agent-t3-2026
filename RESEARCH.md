@@ -101,3 +101,26 @@ Not adopted: GitHub-Actions-as-primary host (unreliable by their own report), pu
 
 
 > 2026-12-17: GA6 exam-window parts (watcher, browser chart extraction) were removed from this repo and archived for a separate project. The research above is kept as history.
+
+
+## Round 5: hard questions (2026-12-19)
+Method: web searches, then the provider documentation, the AIPipe README and the result sections of DS-STAR, DABstep and the NVIDIA
+post read directly. The two papers marked * were read as abstract or search summary only. Numbers are the authors' own.
+
+| Finding | Source | Change in this repo |
+|---|---|---|
+| `gpt-5.4` and `gpt-5.4-mini` default to reasoning effort `none`; `gpt-5.5` to `medium`. The agent never set it, so its main model was answering without thinking | [gpt-5.4-mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini), [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning) | `effort_for()`: medium for the cheap model, high for the strong one, low for short checks; a model that refuses the setting is asked again without it |
+| Hard tasks need more rounds than easy ones (5.6 against 3.0), and fixing a wrong step beats adding steps on top (45.2% against 40.0% on hard tasks); without file descriptions 27.0% | [DS-STAR](https://arxiv.org/abs/2509.21825) | 12 turns instead of 8; "go back and fix that step"; the file profile now covers manuals, PDFs and SQLite |
+| A common failure: computing before reading the documentation that defines the terms | [DABstep](https://arxiv.org/abs/2506.23719) | Prompt rule to read all documentation first; long pages are saved whole instead of being cut at 6000 characters |
+| Without outside feedback, models do not reliably improve their own answers | [Huang et al.](https://arxiv.org/abs/2310.01798)* | The critic sees the program output, may fix format, and cannot replace a computed value |
+| A judge helps most when right answers are a minority; majority voting is better when the majority is right | [Ji et al.](https://arxiv.org/abs/2608.25937)* | Majority voting stays; a judge is used only when two answers disagree, in both orders, and only the same verdict twice counts |
+| Reusing code that was checked against known answers let a small model beat larger ones on a benchmark | [NVIDIA](https://huggingface.co/blog/nvidia/nemo-agent-toolkit-data-explorer-dabstep-1st-place) (vendor's own report) | Methods are stored after the bot says "Correct", not before. The userbot stored none until now |
+| Web search is a hosted tool of the Responses API; AIPipe forwards `/responses` | [OpenAI](https://developers.openai.com/api/docs/guides/tools-web-search), [AIPipe](https://github.com/sanand0/aipipe) | `SEARCH:` tool |
+
+Bugs found on the way: "UNKNOWN" was submitted as an answer; "I could not reach a verified answer" could be sent as a draft before the
+deadline; attachments and links hidden behind words never reached the solver; a model running out of time was reported as "providers down".
+
+Live check (real OpenAI, Claude and AIPipe, no Telegram): all six models accepted the effort setting, search worked on all three, four
+questions with known answers were right, and an impossible one gave no answer. Five questions are a smoke test, not an accuracy figure.
+
+Not adopted: a planner/coder/verifier team of agents and pre-built helper libraries (cost and complexity for a few questions a week).

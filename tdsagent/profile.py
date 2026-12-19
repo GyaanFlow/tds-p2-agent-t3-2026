@@ -18,7 +18,20 @@ for n in sorted(os.listdir(".")):
                 with open(n, "rb") as f: nrows = sum(1 for _ in f) - 1
                 out.append(f"{n}: table, ~{nrows} rows, {len(rows[0])} columns {rows[0][:25]}; first rows: {[r[:8] for r in rows[1:4]]}")
             else:
-                out.append(f"{n}: text, {size} bytes, starts: {clip(sample.strip()[:200])!r}")
+                out.append(f"{n}: text, {size} bytes, starts: {sample.strip()[:700]!r}")
+        elif ext in ("md", "rst", "yaml", "yml", "xml", "html", "htm", "py", "js", "sql", "log"):
+            with open(n, encoding="utf-8", errors="replace") as f: sample = f.read(4000)
+            out.append(f"{n}: {ext} text, {size} bytes, starts: {sample.strip()[:900]!r}")
+        elif ext == "pdf":
+            import pypdf
+            pdf = pypdf.PdfReader(n)
+            out.append(f"{n}: pdf, {len(pdf.pages)} pages, starts: {clip((pdf.pages[0].extract_text() or '').strip(), 600)!r}")
+        elif ext in ("db", "sqlite", "sqlite3"):
+            import sqlite3
+            c = sqlite3.connect(n)
+            for t, in c.execute("select name from sqlite_master where type='table'").fetchall()[:12]:
+                cols = [r[1] for r in c.execute(f'pragma table_info("{t}")')]
+                out.append(f"{n}: table {t}, {c.execute(f'select count(*) from \"{t}\"').fetchone()[0]} rows, columns {cols[:25]}")
         elif ext in ("json", "jsonl"):
             with open(n, encoding="utf-8", errors="replace") as f: txt = f.read(2_000_000)
             try: d = json.loads(txt)
@@ -36,11 +49,14 @@ for n in sorted(os.listdir(".")):
                 out.append(f"{n}[{s}]: {df.shape[0]}+ rows, columns {list(map(str, df.columns))[:25]}; dtypes {dict((str(k), str(v)) for k, v in list(df.dtypes.items())[:12])}")
         elif ext == "zip":
             with zipfile.ZipFile(n) as z: out.append(f"{n}: zip with {len(z.namelist())} files: {z.namelist()[:30]}")
-        elif ext in ("png", "jpg", "jpeg", "gif", "webp", "pdf", "mp3", "wav"):
+        elif ext in ("png", "jpg", "jpeg", "gif", "webp"):
+            from PIL import Image
+            with Image.open(n) as im: out.append(f"{n}: image {im.size[0]}x{im.size[1]}, {size} bytes: see it with LOOK: {n}")
+        elif ext in ("mp3", "wav", "ogg", "mp4"):
             out.append(f"{n}: {ext} file, {size} bytes")
         else:
             out.append(f"{n}: {size} bytes")
     except Exception as e:
         out.append(f"{n}: {size} bytes (could not parse: {type(e).__name__})")
-print("\n".join(out)[:2500])
+print("\n".join(out)[:4500])
 '''
